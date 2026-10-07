@@ -469,3 +469,55 @@ describe('ChatGPT attachment delivery adapter', () => {
     await expect(Promise.resolve(chatgptAdapter.composer?.detectAttachmentUploadError?.())).resolves.toBe('upload failed');
   });
 });
+
+describe('ChatGPT composer markup without legacy ids', () => {
+  let rectSpy: ReturnType<typeof vi.spyOn>;
+
+  // Captured from chatgpt.com on 2026-10-07: no #prompt-textarea, no send-button
+  // test id, and the textbox is labelled "Ask ChatGPT".
+  const renderComposer = (text = '') => {
+    document.body.innerHTML = `
+      <form data-composer-placement="home" data-chatgpt-composer="">
+        <button type="button" aria-label="Add files and more"></button>
+        <div class="ProseMirror" contenteditable="true" role="textbox" aria-label="Ask ChatGPT" aria-multiline="true">${text}</div>
+        <button type="button" aria-label="Select ChatGPT model"></button>
+        <button type="button" aria-label="Dictate"></button>
+        <button type="submit" aria-label="Send"></button>
+      </form>
+    `;
+  };
+
+  beforeEach(() => {
+    window.history.replaceState({}, '', '/');
+    rectSpy = mockVisibleLayout();
+  });
+
+  afterEach(() => {
+    rectSpy.mockRestore();
+    document.body.innerHTML = '';
+  });
+
+  it('reports a new chat as ready', () => {
+    renderComposer();
+
+    expect(chatgptAdapter.session.getStatus()).toMatchObject({
+      pageKind: 'new-chat',
+      pageState: 'ready',
+    });
+  });
+
+  it('submits through the composer submit button', async () => {
+    renderComposer('hello');
+    const clicked: string[] = [];
+    for (const button of document.querySelectorAll<HTMLButtonElement>('button')) {
+      button.addEventListener('click', (event) => {
+        event.preventDefault();
+        clicked.push(button.getAttribute('aria-label') ?? '');
+      });
+    }
+
+    await chatgptAdapter.composer?.submit({ timeoutMs: 10 });
+
+    expect(clicked).toEqual(['Send']);
+  });
+});

@@ -351,13 +351,18 @@ export const chatgptAdapter = createDomProviderAdapter({
         .join(' | ')}]`,
     };
   },
-  composerSelectors: ['#prompt-textarea', 'div[role="textbox"][aria-label="Chat with ChatGPT"]'],
+  composerSelectors: [
+    '#prompt-textarea',
+    'div[role="textbox"][aria-label="Chat with ChatGPT"]',
+    'form[data-chatgpt-composer] div[role="textbox"][contenteditable="true"]',
+  ],
   sendButtonSelectors: [
     '#composer-submit-button',
     'button[data-testid="send-button"]',
     'button[data-testid="composer-send-button"]',
     'button[aria-label="Send prompt"]',
     'form[aria-label="Chat with ChatGPT"] button[class*="composer-submit-button"]',
+    'form[data-chatgpt-composer] button[type="submit"]',
   ],
   isSendButtonEnabled: isChatgptSendButtonEnabled,
   findUserSubmitButtons: findChatgptUserSubmitButtons,
