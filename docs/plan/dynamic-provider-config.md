@@ -1,4 +1,12 @@
+last modified: 2026-10-07 +08
+
 # Dynamic Provider Config Plan
+
+Status: not started. Selectors are still built into each adapter.
+
+Motivating example: on 2026-10-07 ChatGPT changed its composer markup. Every built-in selector
+missed, and all ChatGPT fan-outs failed until a new extension version shipped. See
+[chatgpt-new-chat-delivery.md](../maybe-problem/chatgpt-new-chat-delivery.md).
 
 ## Goal
 
@@ -25,7 +33,7 @@ The extension should keep working with a built-in local config when remote confi
 
 Provider adapters now share a common factory:
 
-- [factory.ts](/Users/zhongxi/code/other/ask-em/src/adapters/factory.ts)
+- [factory.ts](../../src/adapters/factory.ts)
 
 Each provider mostly supplies data-like config:
 

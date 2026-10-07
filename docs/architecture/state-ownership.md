@@ -31,10 +31,10 @@ It owns:
 
 Relevant modules:
 
-- [src/background/delivery.ts](/Users/zhongxi/code/other/ask-em/src/background/delivery.ts)
-- [src/background/presence.ts](/Users/zhongxi/code/other/ask-em/src/background/presence.ts)
-- [src/background/status.ts](/Users/zhongxi/code/other/ask-em/src/background/status.ts)
-- [src/background/settings.ts](/Users/zhongxi/code/other/ask-em/src/background/settings.ts)
+- [src/background/delivery.ts](../../src/background/delivery.ts)
+- [src/background/presence.ts](../../src/background/presence.ts)
+- [src/background/status.ts](../../src/background/status.ts)
+- [src/background/settings.ts](../../src/background/settings.ts)
 
 ## Runtime
 
@@ -54,9 +54,9 @@ It should not contain:
 
 Relevant modules:
 
-- [src/runtime/protocol.ts](/Users/zhongxi/code/other/ask-em/src/runtime/protocol.ts)
-- [src/runtime/workspace.ts](/Users/zhongxi/code/other/ask-em/src/runtime/workspace.ts)
-- [src/runtime/storage.ts](/Users/zhongxi/code/other/ask-em/src/runtime/storage.ts)
+- [src/runtime/protocol.ts](../../src/runtime/protocol.ts)
+- [src/runtime/workspace.ts](../../src/runtime/workspace.ts)
+- [src/runtime/storage.ts](../../src/runtime/storage.ts)
 
 ## Content
 
@@ -77,9 +77,9 @@ It must not become the source of truth for:
 
 Relevant modules:
 
-- [src/content/state.ts](/Users/zhongxi/code/other/ask-em/src/content/state.ts)
-- [src/content/context.ts](/Users/zhongxi/code/other/ask-em/src/content/context.ts)
-- [src/content/ui.ts](/Users/zhongxi/code/other/ask-em/src/content/ui.ts)
+- [src/content/state.ts](../../src/content/state.ts)
+- [src/content/context.ts](../../src/content/context.ts)
+- [src/content/ui.ts](../../src/content/ui.ts)
 
 ## Popup
 
@@ -98,8 +98,8 @@ It should not:
 
 Relevant modules:
 
-- [src/entrypoints/popup/hooks/use-popup-status.ts](/Users/zhongxi/code/other/ask-em/src/entrypoints/popup/hooks/use-popup-status.ts)
-- [src/entrypoints/popup/App.tsx](/Users/zhongxi/code/other/ask-em/src/entrypoints/popup/App.tsx)
+- [src/entrypoints/popup/hooks/use-popup-status.ts](../../src/entrypoints/popup/hooks/use-popup-status.ts)
+- [src/entrypoints/popup/App.tsx](../../src/entrypoints/popup/App.tsx)
 
 ## Presentation Rules
 
@@ -117,8 +117,8 @@ Avoid:
 
 Relevant modules:
 
-- [src/content/indicator.ts](/Users/zhongxi/code/other/ask-em/src/content/indicator.ts)
-- [src/utils/workspace-provider-display.ts](/Users/zhongxi/code/other/ask-em/src/utils/workspace-provider-display.ts)
+- [src/content/indicator.ts](../../src/content/indicator.ts)
+- [src/utils/workspace-provider-display.ts](../../src/utils/workspace-provider-display.ts)
 
 ## Change Checklist
 

@@ -1,6 +1,6 @@
 # Attachment Sync — Design Rationale
 
-> 这是设计 rationale + 边界目录 + 协议细节。**actionable 的 phase 清单与验收在 `todo.md`**，本文不重复，避免漂移。
+> 这是设计 rationale + 边界目录 + 协议细节。附件同步已实现；本文记录为什么这样设计，具体行为以代码和测试为准。
 
 ## Goal
 
@@ -58,7 +58,7 @@
 
 v1 用**作用域绑定生命周期**替代引用计数：
 
-- release 挂在 **`handleUserSubmit` 的 outer finally**，按 `submitId` 删光该 submit 的全部附件（metadata + IndexedDB bytes），无论成败。**必须是最外层**：`handleUserSubmit` 在 fan-out（`deliverPromptToWorkspaceTargets`，`delivery.ts:160`）之前有三处早退——无 workspace（:100）、provider disabled（:119）、global sync paused（:147）。把 finally 放进 fan-out 内层会漏掉这三条路径，泄漏已 finalize 的附件到 TTL。
+- release 挂在 **`handleUserSubmit` 的 outer finally**，按 `submitId` 删光该 submit 的全部附件（metadata + IndexedDB bytes），无论成败。**必须是最外层**：`handleUserSubmit` 在 fan-out（`deliverPromptToWorkspaceTargets`）之前有三处早退——无 workspace、provider disabled、global sync paused（均在 `src/background/delivery.ts` 的 `handleUserSubmit` 内）。把 finally 放进 fan-out 内层会漏掉这三条路径，泄漏已 finalize 的附件到 TTL。
 - `ATTACHMENT_ABORT(submitId)`：source 捕获写入失败/取消/卸载时即时释放，不等 TTL。
 - TTL sweep（**create-time** + startup）兜 SW 崩溃 / 残留。
 - delete 必须 idempotent，容忍并发已删。
@@ -70,7 +70,7 @@ v1 用**作用域绑定生命周期**替代引用计数：
 生命周期要求 metadata 有 `ownerWorkspaceId` / `submitId`，但 source 在 submit 时还没 workspaceId（background 才解析；new-chat 首次提交时 workspace 还不存在）。所以：
 
 - content 过 dedupe 后铸 `submitId`（唯一 handle），`ATTACHMENT_CREATE` 带 `submitId + name/mime/size` 建 **staging** 条目。
-- `ownerTabId` 由 background 从 `sender.tab?.id` 写入，不信任 message payload（合现有约定 `delivery.ts:79`，避免 tab 身份伪造/误传）。
+- `ownerTabId` 由 background 从 `sender.tab?.id` 写入，不信任 message payload（与 `handleUserSubmit` 等 handler 的约定一致，避免 tab 身份伪造/误传）。
 - background 在 `handleUserSubmit` 解析出 workspace 后 `bindAttachments(submitId, workspaceId)` 回填 owner。
 - release / abort / cleanup 全部以 `submitId` 为 handle；`AttachmentRef.id` 仍是落库 key。未 bind 的 staging 条目也能被 submitId 定位清理；TTL 兜底。
 

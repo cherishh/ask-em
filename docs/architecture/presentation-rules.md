@@ -23,8 +23,8 @@ Instead:
 
 Examples:
 
-- [src/content/indicator.ts](/Users/zhongxi/code/other/ask-em/src/content/indicator.ts)
-- [src/utils/workspace-provider-display.ts](/Users/zhongxi/code/other/ask-em/src/utils/workspace-provider-display.ts)
+- [src/content/indicator.ts](../../src/content/indicator.ts)
+- [src/utils/workspace-provider-display.ts](../../src/utils/workspace-provider-display.ts)
 
 ## Avoid
 

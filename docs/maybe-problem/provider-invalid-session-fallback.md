@@ -1,12 +1,12 @@
-last modified: 2026-04-13 23:32:08 +08
+last modified: 2026-10-07 +08
+
+Status: open. Re-checked 2026-10-07: no adapter detects a URL-preserving blank-chat fallback yet.
 
 # Provider invalid-session fallback may be misclassified or falsely confirmed
 
 ## Context
 
-Observed from the captured log in:
-
-- [log.json](/Users/zhongxi/code/other/ask-em/docs/maybe-problem/provider-invalid-session-fallback/log.json)
+Observed in an April 2026 debug log (the raw log is no longer kept; relevant entries are quoted below).
 
 This family of problems happens when a provider is asked to open a session URL that no longer exists.
 
@@ -65,9 +65,9 @@ This can lead to a false-positive delivery:
 - runtime still believes it reached the expected old session
 - workspace binding stays attached to a session identity that is no longer real
 
-## Evidence From log.json
+## Log Evidence
 
-The captured log shows one clear invalid-session symptom for Claude:
+The log showed one clear invalid-session symptom for Claude:
 
 ```text
 Observed local page state change
@@ -81,7 +81,7 @@ detail: claude not ready
 
 This is consistent with a dead session URL that no longer resolves to a usable chat surface.
 
-The same log also shows the more recoverable fallback pattern on ChatGPT:
+The same log also showed the more recoverable fallback pattern on ChatGPT:
 
 ```text
 Detached claimed tab from previous group on new-chat navigation

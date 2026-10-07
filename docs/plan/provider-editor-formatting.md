@@ -1,6 +1,6 @@
 # Provider 输入框格式保留：实际页面调研
 
-日期：2026-09-05。代码基线：`c4727c3`，v0.1.8。
+日期：2026-09-05。代码基线：`c4727c3`，v0.1.8。下表的 DOM 是调研当天的快照，各家后续可能改版；ChatGPT 的变化见 `docs/maybe-problem/chatgpt-new-chat-delivery.md`。
 
 ## 结论
 
@@ -26,7 +26,7 @@
 | Provider | 页面 | 实际输入节点/标记 | 识别的编辑器家族 |
 | --- | --- | --- | --- |
 | Claude | `https://claude.ai/new` | `[data-testid="chat-input"][contenteditable="true"]`，`data-composer-editor="marlin"`，`.tiptap.ProseMirror` | Tiptap / ProseMirror |
-| ChatGPT | `https://chatgpt.com/` | `div#prompt-textarea[contenteditable="true"].ProseMirror`，旁边还有隐藏 textarea | ProseMirror |
+| ChatGPT | `https://chatgpt.com/` | 调研时为 `div#prompt-textarea[contenteditable="true"].ProseMirror`，旁边还有隐藏 textarea；2026-10-07 起改为 `form[data-chatgpt-composer] div.ProseMirror[role="textbox"]`，无 id、无 textarea | ProseMirror |
 | Grok | `https://grok.com/` | `[role="textbox"][aria-label="Ask Grok anything"].tiptap.ProseMirror` | Tiptap / ProseMirror |
 | Gemini | `https://gemini.google.com/app` | `.ql-editor[contenteditable="true"]`；另有隐藏 `.ql-clipboard` | Quill |
 | Kimi | `https://www.kimi.com/` | `.chat-input-editor[data-lexical-editor="true"]` | Lexical |

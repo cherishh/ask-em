@@ -1,14 +1,10 @@
-last modified: 2026-04-13 23:32:08 +08
+last modified: 2026-10-07 +08
 
 # Architecture Notes
 
-This folder contains short design rules that came out of the codebase audit cleanup.
+Short design rules for ask'em. They are lightweight guardrails, not large design specs.
 
-Current notes:
-
-- [state-ownership.md](/Users/zhongxi/code/other/ask-em/docs/architecture/state-ownership.md)
-- [presentation-rules.md](/Users/zhongxi/code/other/ask-em/docs/architecture/presentation-rules.md)
-- [soft-detach-hard-failure.md](/Users/zhongxi/code/other/ask-em/docs/architecture/soft-detach-hard-failure.md)
-- [recovery-semantics.md](/Users/zhongxi/code/other/ask-em/docs/architecture/recovery-semantics.md)
-
-These are meant to be lightweight guardrails, not large design specs.
+- [state-ownership.md](state-ownership.md): which layer owns which state.
+- [presentation-rules.md](presentation-rules.md): where user-visible copy and tones are derived.
+- [soft-detach-hard-failure.md](soft-detach-hard-failure.md): tab movement vs real sync failure.
+- [recovery-semantics.md](recovery-semantics.md): terminal vs retryable page states during delivery.
