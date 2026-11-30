@@ -7,6 +7,11 @@ import {
   type AskEmSerializedFile,
   isAskEmFileInputDeliveryMessage,
 } from '../runtime/protocol';
+import {
+  getPostMessageTargetOrigin,
+  isSameWindowMessageEvent,
+  setNativeFileInputFiles,
+} from './native-file-input';
 
 type FileInputDeliveryBridgeState = {
   installed: boolean;
@@ -19,26 +24,9 @@ declare global {
   }
 }
 
-function getPostMessageTargetOrigin(): string {
-  return window.location.origin && window.location.origin !== 'null' ? window.location.origin : '*';
-}
-
 function findTokenizedFileInput(inputToken: string): HTMLInputElement | null {
   return Array.from(document.querySelectorAll<HTMLInputElement>('input[type="file"]'))
     .find((input) => input.getAttribute(ASK_EM_FILE_INPUT_TOKEN_ATTRIBUTE) === inputToken) ?? null;
-}
-
-function createFileList(files: File[]): FileList | File[] {
-  if (typeof DataTransfer !== 'function') {
-    return files;
-  }
-
-  const dataTransfer = new DataTransfer();
-  for (const file of files) {
-    dataTransfer.items.add(file);
-  }
-
-  return dataTransfer.files;
 }
 
 function reconstructMainWorldFiles(files: AskEmSerializedFile[]): File[] {
@@ -52,22 +40,6 @@ function getDeliveryFiles(message: AskEmFileInputDeliveryMessage): File[] {
   return message.encoding === 'serialized'
     ? reconstructMainWorldFiles(message.files)
     : message.files;
-}
-
-function setNativeFileInputFiles(input: HTMLInputElement, files: File[]) {
-  const fileList = createFileList(files);
-
-  try {
-    input.files = fileList as FileList;
-  } catch {
-    Object.defineProperty(input, 'files', {
-      configurable: true,
-      value: fileList,
-    });
-  }
-
-  input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-  input.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
 }
 
 function postResult(requestId: string, result: Omit<AskEmFileInputDeliveryResultMessage, 'source' | 'type' | 'requestId'>) {
@@ -86,11 +58,7 @@ export function installFileInputDeliveryBridge(): () => void {
   }
 
   const listener = (event: MessageEvent) => {
-    if (
-      (event.source && event.source !== window) ||
-      (event.origin && event.origin !== window.location.origin) ||
-      !isAskEmFileInputDeliveryMessage(event.data)
-    ) {
+    if (!isSameWindowMessageEvent(event) || !isAskEmFileInputDeliveryMessage(event.data)) {
       return;
     }
 

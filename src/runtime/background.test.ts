@@ -19,13 +19,48 @@ const storageMocks = vi.hoisted(() => ({
   appendDebugLog: vi.fn().mockResolvedValue(undefined),
   clearClaimedTab: vi.fn(),
   clearDebugLogs: vi.fn(),
+  clearLocalState: vi.fn(),
+  clearSessionState: vi.fn(),
+  getDebugLogs: vi.fn().mockResolvedValue([]),
   getLocalState: vi.fn(),
   getSessionState: vi.fn(),
   setLocalState: vi.fn(),
   setSessionState: vi.fn(),
   updateLocalState: vi.fn(),
+  updateSessionState: vi.fn(),
   upsertClaimedTab: vi.fn(),
 }));
+
+function installDefaultStorageQueueMocks() {
+  storageMocks.setLocalState.mockImplementation(async (state: LocalState) => {
+    storageMocks.getLocalState.mockResolvedValue(state);
+    return state;
+  });
+  storageMocks.setSessionState.mockImplementation(async (state: SessionState) => {
+    storageMocks.getSessionState.mockResolvedValue(state);
+    return state;
+  });
+  storageMocks.updateLocalState.mockImplementation(
+    async (updater: (state: LocalState) => LocalState | Promise<LocalState>) => {
+      const current = await storageMocks.getLocalState();
+      const next = await updater(current);
+      if (next !== current) {
+        await storageMocks.setLocalState(next);
+      }
+      return next;
+    },
+  );
+  storageMocks.updateSessionState.mockImplementation(
+    async (updater: (state: SessionState) => SessionState | Promise<SessionState>) => {
+      const current = await storageMocks.getSessionState();
+      const next = await updater(current);
+      if (next !== current) {
+        await storageMocks.setSessionState(next);
+      }
+      return next;
+    },
+  );
+}
 
 vi.mock('./storage', () => storageMocks);
 
@@ -43,16 +78,7 @@ describe('background new-chat detachment', () => {
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
-    storageMocks.setLocalState.mockImplementation(async (state: LocalState) => {
-      storageMocks.getLocalState.mockResolvedValue(state);
-      return state;
-    });
-    storageMocks.updateLocalState.mockImplementation(async (updater: (state: LocalState) => LocalState | Promise<LocalState>) => {
-      const current = await storageMocks.getLocalState();
-      const next = await updater(current);
-      await storageMocks.setLocalState(next);
-      return next;
-    });
+    installDefaultStorageQueueMocks();
     vi.stubGlobal('defineBackground', vi.fn((callback: unknown) => callback));
     vi.stubGlobal('chrome', {
       tabs: {
@@ -449,16 +475,7 @@ describe('background claimed-tab reconciliation', () => {
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
-    storageMocks.setLocalState.mockImplementation(async (state: LocalState) => {
-      storageMocks.getLocalState.mockResolvedValue(state);
-      return state;
-    });
-    storageMocks.updateLocalState.mockImplementation(async (updater: (state: LocalState) => LocalState | Promise<LocalState>) => {
-      const current = await storageMocks.getLocalState();
-      const next = await updater(current);
-      await storageMocks.setLocalState(next);
-      return next;
-    });
+    installDefaultStorageQueueMocks();
     vi.stubGlobal('defineBackground', vi.fn((callback: unknown) => callback));
     vi.stubGlobal('chrome', {
       tabs: {
@@ -744,6 +761,7 @@ describe('background tab close cleanup', () => {
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
+    installDefaultStorageQueueMocks();
     vi.useFakeTimers();
     vi.stubGlobal('defineBackground', vi.fn((callback: unknown) => callback));
     vi.stubGlobal('chrome', {
@@ -837,16 +855,7 @@ describe('background submit routing', () => {
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
-    storageMocks.setLocalState.mockImplementation(async (state: LocalState) => {
-      storageMocks.getLocalState.mockResolvedValue(state);
-      return state;
-    });
-    storageMocks.updateLocalState.mockImplementation(async (updater: (state: LocalState) => LocalState | Promise<LocalState>) => {
-      const current = await storageMocks.getLocalState();
-      const next = await updater(current);
-      await storageMocks.setLocalState(next);
-      return next;
-    });
+    installDefaultStorageQueueMocks();
     vi.stubGlobal('defineBackground', vi.fn((callback: unknown) => callback));
     vi.stubGlobal('chrome', {
       tabs: {

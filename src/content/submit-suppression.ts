@@ -14,5 +14,17 @@ export function suppressObservedSubmissions(
   durationMs: number,
   now = Date.now(),
 ) {
-  state.suppressSubmissionsUntil = now + durationMs;
+  state.suppressSubmissionsUntil = Math.max(state.suppressSubmissionsUntil, now + durationMs);
+}
+
+export function setSubmissionSuppressionGrace(
+  state: SubmitSuppressionState,
+  graceMs: number,
+  now = Date.now(),
+) {
+  if (state.suppressSubmissionsUntil <= now) {
+    return;
+  }
+
+  state.suppressSubmissionsUntil = Math.min(state.suppressSubmissionsUntil, now + graceMs);
 }

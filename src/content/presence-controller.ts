@@ -35,6 +35,8 @@ export function createPresenceController(
   let focusHandler: (() => void) | null = null;
   let visibilityHandler: (() => void) | null = null;
   let lastObservedPageState: ReturnType<ProviderAdapter['session']['getStatus']>['pageState'] | null = null;
+  let latestPresenceSeq = 0;
+  let destroyed = false;
 
   const stopStartupPresencePolling = () => {
     if (startupPresenceInterval !== null) {
@@ -60,6 +62,11 @@ export function createPresenceController(
   };
 
   const reportPresence = async (kind: PresenceKind, trigger: PresenceTrigger = 'manual') => {
+    if (destroyed) {
+      return;
+    }
+
+    const requestSeq = ++latestPresenceSeq;
     const status = adapter.session.getStatus();
     const previousPageState = lastObservedPageState;
     lastObservedPageState = status.pageState;
@@ -91,7 +98,15 @@ export function createPresenceController(
           })
         : await sendRuntimeMessage<PresenceResponse>(buildHeartbeatMessage(adapter));
 
-    state.applyPresenceResponse(response);
+    // Ignore out-of-order responses or responses arriving after teardown.
+    if (destroyed || requestSeq !== latestPresenceSeq) {
+      return;
+    }
+
+    // Preserve existing hydrated workspace UI across transient null messaging blips (e.g. SW restart).
+    if (response !== null || !state.getUiContext().workspaceId) {
+      state.applyPresenceResponse(response);
+    }
     state.applyIndicatorPresentation(status);
 
     if (!shouldContinueStartupPresencePolling()) {
@@ -168,6 +183,7 @@ export function createPresenceController(
   };
 
   const destroy = () => {
+    destroyed = true;
     stopObservingUrl?.();
     stopObservingUrl = null;
     stopStartupPresencePolling();

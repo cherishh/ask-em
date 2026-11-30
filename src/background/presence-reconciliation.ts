@@ -1,10 +1,62 @@
-import type { PageKind, Provider } from '../runtime/protocol';
+import type { ConversationRef, PageKind, Provider } from '../runtime/protocol';
 import type { LocalState, SessionState } from '../runtime/types';
 import { clearClaimedTab } from '../runtime/storage';
 import { lookupWorkspaceBySession } from '../runtime/workspace';
 import { getClaimedTabByTabId } from './claimed-tabs';
 import { scheduleGroupGcIfEmpty } from './gc';
 import { logDebug } from './debug';
+
+async function detachClaimedTabIf(input: {
+  localState: LocalState;
+  sessionState: SessionState;
+  tabId: number;
+  provider: Provider;
+  logMessage: string;
+  shouldKeep?: (member: ConversationRef) => boolean;
+  getDetail?: (member: ConversationRef) => string | undefined;
+}) {
+  const claimedTab = getClaimedTabByTabId(input.sessionState, input.tabId, input.provider);
+  const claimedWorkspace = claimedTab ? input.localState.workspaces[claimedTab.workspaceId] : null;
+  const member = claimedWorkspace?.members[input.provider];
+  const isPendingSourceBinding = Boolean(
+    claimedWorkspace &&
+    claimedWorkspace.pendingSource === input.provider &&
+    claimedWorkspace.members[input.provider]?.sessionId === null,
+  );
+  const hasBoundMemberSession = Boolean(member?.sessionId);
+
+  if (
+    !claimedTab ||
+    !claimedWorkspace ||
+    !member ||
+    isPendingSourceBinding ||
+    !hasBoundMemberSession ||
+    input.shouldKeep?.(member)
+  ) {
+    return {
+      sessionState: input.sessionState,
+      detachedWorkspaceId: null,
+    };
+  }
+
+  const nextSessionState = await clearClaimedTab(claimedTab.workspaceId, input.provider);
+
+  await logDebug({
+    level: 'info',
+    scope: 'background',
+    workspaceId: claimedTab.workspaceId,
+    provider: input.provider,
+    message: input.logMessage,
+    detail: input.getDetail?.(member),
+  });
+
+  await scheduleGroupGcIfEmpty(claimedTab.workspaceId);
+
+  return {
+    sessionState: nextSessionState,
+    detachedWorkspaceId: claimedTab.workspaceId,
+  };
+}
 
 export async function detachClaimedTabForNewChat(
   localState: LocalState,
@@ -14,46 +66,14 @@ export async function detachClaimedTabForNewChat(
   currentUrl: string,
   logMessage: string,
 ) {
-  const claimedTab = getClaimedTabByTabId(sessionState, tabId, provider);
-  const claimedWorkspace = claimedTab ? localState.workspaces[claimedTab.workspaceId] : null;
-  const member = claimedWorkspace?.members[provider];
-  const isPendingSourceBinding = Boolean(
-    claimedWorkspace &&
-    claimedWorkspace.pendingSource === provider &&
-    claimedWorkspace.members[provider]?.sessionId === null,
-  );
-  const hasBoundMemberSession = Boolean(member?.sessionId);
-  const isStillOnBoundUrl = Boolean(member?.url && currentUrl === member.url);
-
-  if (
-    !claimedTab ||
-    !claimedWorkspace ||
-    isPendingSourceBinding ||
-    !hasBoundMemberSession ||
-    isStillOnBoundUrl
-  ) {
-    return {
-      sessionState,
-      detachedWorkspaceId: null,
-    };
-  }
-
-  const nextSessionState = await clearClaimedTab(claimedTab.workspaceId, provider);
-
-  await logDebug({
-    level: 'info',
-    scope: 'background',
-    workspaceId: claimedTab.workspaceId,
+  return detachClaimedTabIf({
+    localState,
+    sessionState,
+    tabId,
     provider,
-    message: logMessage,
+    logMessage,
+    shouldKeep: (member) => Boolean(member.url && currentUrl === member.url),
   });
-
-  await scheduleGroupGcIfEmpty(claimedTab.workspaceId);
-
-  return {
-    sessionState: nextSessionState,
-    detachedWorkspaceId: claimedTab.workspaceId,
-  };
 }
 
 export async function detachClaimedTabForForeignSession(
@@ -71,47 +91,15 @@ export async function detachClaimedTabForForeignSession(
     };
   }
 
-  const claimedTab = getClaimedTabByTabId(sessionState, tabId, provider);
-  const claimedWorkspace = claimedTab ? localState.workspaces[claimedTab.workspaceId] : null;
-  const member = claimedWorkspace?.members[provider];
-  const isPendingSourceBinding = Boolean(
-    claimedWorkspace &&
-    claimedWorkspace.pendingSource === provider &&
-    claimedWorkspace.members[provider]?.sessionId === null,
-  );
-  const hasBoundMemberSession = Boolean(member?.sessionId);
-  const isStillOnBoundSession = member?.sessionId === sessionId;
-
-  if (
-    !claimedTab ||
-    !claimedWorkspace ||
-    isPendingSourceBinding ||
-    !hasBoundMemberSession ||
-    isStillOnBoundSession
-  ) {
-    return {
-      sessionState,
-      detachedWorkspaceId: null,
-    };
-  }
-
-  const nextSessionState = await clearClaimedTab(claimedTab.workspaceId, provider);
-
-  await logDebug({
-    level: 'info',
-    scope: 'background',
-    workspaceId: claimedTab.workspaceId,
+  return detachClaimedTabIf({
+    localState,
+    sessionState,
+    tabId,
     provider,
-    message: logMessage,
-    detail: `${member?.sessionId ?? 'unbound'} -> ${sessionId}`,
+    logMessage,
+    shouldKeep: (member) => member.sessionId === sessionId,
+    getDetail: (member) => `${member.sessionId ?? 'unbound'} -> ${sessionId}`,
   });
-
-  await scheduleGroupGcIfEmpty(claimedTab.workspaceId);
-
-  return {
-    sessionState: nextSessionState,
-    detachedWorkspaceId: claimedTab.workspaceId,
-  };
 }
 
 export async function detachClaimedTabForUnresolvedExistingSession(
@@ -121,40 +109,14 @@ export async function detachClaimedTabForUnresolvedExistingSession(
   provider: Provider,
   logMessage: string,
 ) {
-  const claimedTab = getClaimedTabByTabId(sessionState, tabId, provider);
-  const claimedWorkspace = claimedTab ? localState.workspaces[claimedTab.workspaceId] : null;
-  const member = claimedWorkspace?.members[provider];
-  const isPendingSourceBinding = Boolean(
-    claimedWorkspace &&
-    claimedWorkspace.pendingSource === provider &&
-    claimedWorkspace.members[provider]?.sessionId === null,
-  );
-  const hasBoundMemberSession = Boolean(member?.sessionId);
-
-  if (!claimedTab || !claimedWorkspace || isPendingSourceBinding || !hasBoundMemberSession) {
-    return {
-      sessionState,
-      detachedWorkspaceId: null,
-    };
-  }
-
-  const nextSessionState = await clearClaimedTab(claimedTab.workspaceId, provider);
-
-  await logDebug({
-    level: 'info',
-    scope: 'background',
-    workspaceId: claimedTab.workspaceId,
+  return detachClaimedTabIf({
+    localState,
+    sessionState,
+    tabId,
     provider,
-    message: logMessage,
-    detail: `${member?.sessionId ?? 'unbound'} -> unresolved existing-session`,
+    logMessage,
+    getDetail: (member) => `${member.sessionId ?? 'unbound'} -> unresolved existing-session`,
   });
-
-  await scheduleGroupGcIfEmpty(claimedTab.workspaceId);
-
-  return {
-    sessionState: nextSessionState,
-    detachedWorkspaceId: claimedTab.workspaceId,
-  };
 }
 
 export async function transferClaimedTabToWorkspace(
@@ -205,7 +167,8 @@ type ClaimedTabReconciliationInput = {
 };
 
 export async function reconcileClaimedTabContext(input: ClaimedTabReconciliationInput) {
-  let { localState, sessionState } = input;
+  const { localState } = input;
+  let { sessionState } = input;
 
   if (input.pageKind === 'new-chat' && input.sessionId === null) {
     const detachResult = await detachClaimedTabForNewChat(

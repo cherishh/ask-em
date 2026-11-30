@@ -6,6 +6,7 @@ import type {
   PageKind,
   PageState,
   Provider,
+  WorkspaceIssue,
   WorkspaceSummary,
 } from './types';
 
@@ -109,6 +110,7 @@ export type ProviderDeliveryResult = {
   confirmed?: boolean;
   blocked?: boolean;
   reason?: string;
+  issueCode?: WorkspaceIssue;
   skippedAttachmentCount?: number;
 };
 
@@ -287,19 +289,17 @@ export type ClearPersistentStorageMessage = {
   type: 'CLEAR_PERSISTENT_STORAGE';
 };
 
-export type RuntimeMessage =
+// Messages sent from content scripts or the popup to the background service worker.
+export type BackgroundRequestMessage =
   | HelloMessage
   | HeartbeatMessage
   | UserSubmitMessage
-  | DeliverPromptMessage
   | AttachmentCreateMessage
   | AttachmentAppendChunkMessage
   | AttachmentFinalizeMessage
   | AttachmentReadChunkMessage
   | AttachmentAbortMessage
-  | SyncProgressMessage
-  | PingMessage
-  | PingResponseMessage
+  | SwitchProviderTabMessage
   | GetStatusMessage
   | GetDebugLogsMessage
   | GetWorkspaceContextMessage
@@ -317,13 +317,27 @@ export type RuntimeMessage =
   | SetShowDiagnosticsMessage
   | SetCloseTabsOnDeleteSetMessage
   | SetShortcutsMessage
-  | SwitchProviderTabMessage
   | SetDebugLoggingEnabledMessage
   | DebugLogMessage
-  | RefreshContentContextMessage
-  | ResetIndicatorPositionMessage
   | ResetIndicatorPositionsMessage
-  | ClearPersistentStorageMessage
+  | ClearPersistentStorageMessage;
+
+// Messages sent from the background service worker to provider content scripts.
+export type ContentRequestMessage =
+  | PingMessage
+  | DeliverPromptMessage
+  | SyncProgressMessage
+  | RefreshContentContextMessage
+  | ResetIndicatorPositionMessage;
+
+// Structured response payloads carrying an explicit discriminant `type`.
+export type RuntimeResponseMessage =
+  | PingResponseMessage
   | DebugLogsResponseMessage
   | WorkspaceContextResponseMessage
   | StatusResponseMessage;
+
+export type RuntimeMessage =
+  | BackgroundRequestMessage
+  | ContentRequestMessage
+  | RuntimeResponseMessage;

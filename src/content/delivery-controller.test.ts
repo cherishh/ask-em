@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createDeliveryController } from './delivery-controller';
+import type { ContentStateController } from './state';
 import type { ProviderAdapter } from '../adapters/types';
 
 async function flushMicrotasks() {
@@ -94,7 +95,7 @@ describe('content delivery controller attachment flow', () => {
       suppressObservedSubmissionsFor: vi.fn(),
       rememberProgrammaticSubmit: vi.fn(),
     };
-    const controller = createDeliveryController(adapter, createState() as any, submitControls, {
+    const controller = createDeliveryController(adapter, createState() as unknown as ContentStateController, submitControls, {
       reportPresence: vi.fn(),
       resetIndicatorPosition: vi.fn(),
       logDebug: vi.fn(),
@@ -143,7 +144,7 @@ describe('content delivery controller attachment flow', () => {
       }),
     });
     const sendResponse = vi.fn();
-    const controller = createDeliveryController(adapter, createState() as any, {
+    const controller = createDeliveryController(adapter, createState() as unknown as ContentStateController, {
       suppressObservedSubmissionsFor: vi.fn(),
       rememberProgrammaticSubmit: vi.fn(),
     }, {
@@ -189,7 +190,7 @@ describe('content delivery controller attachment flow', () => {
         .mockResolvedValueOnce({ count: 2, keys: ['README.md'] }),
     });
     const sendResponse = vi.fn();
-    const controller = createDeliveryController(adapter, createState() as any, {
+    const controller = createDeliveryController(adapter, createState() as unknown as ContentStateController, {
       suppressObservedSubmissionsFor: vi.fn(),
       rememberProgrammaticSubmit: vi.fn(),
     }, {
@@ -226,7 +227,7 @@ describe('content delivery controller attachment flow', () => {
     });
     const sendResponse = vi.fn();
     const state = createState();
-    const controller = createDeliveryController(adapter, state as any, {
+    const controller = createDeliveryController(adapter, state as unknown as ContentStateController, {
       suppressObservedSubmissionsFor: vi.fn(),
       rememberProgrammaticSubmit: vi.fn(),
     }, {
@@ -267,7 +268,7 @@ describe('content delivery controller attachment flow', () => {
       });
       const sendResponse = vi.fn();
       const state = createState();
-      const controller = createDeliveryController(adapter, state as any, {
+      const controller = createDeliveryController(adapter, state as unknown as ContentStateController, {
         suppressObservedSubmissionsFor: vi.fn(),
         rememberProgrammaticSubmit: vi.fn(),
       }, {
@@ -313,7 +314,7 @@ describe('content delivery controller attachment flow', () => {
     });
     const sendResponse = vi.fn();
     const state = createState();
-    const controller = createDeliveryController(adapter, state as any, {
+    const controller = createDeliveryController(adapter, state as unknown as ContentStateController, {
       suppressObservedSubmissionsFor: vi.fn(),
       rememberProgrammaticSubmit: vi.fn(),
     }, {

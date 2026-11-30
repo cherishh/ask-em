@@ -1,6 +1,6 @@
 import type { HeartbeatMessage, HelloMessage } from '../runtime/protocol';
-import { getLocalState, getSessionState } from '../runtime/storage';
-import { cancelScheduledGroupGc, scheduleGroupGcIfEmpty } from './gc';
+import { getSessionState } from '../runtime/storage';
+import { cancelScheduledGroupGc } from './gc';
 import { persistPresenceObservation } from './presence-persistence';
 import {
   reconcileClaimedTabContext,
@@ -34,7 +34,7 @@ export async function handlePresenceMessage(message: HelloMessage | HeartbeatMes
       unresolvedExistingSession: 'Detached claimed tab from previous group on unresolved existing-session navigation',
     },
   });
-  let sessionState = reconciled.sessionState;
+  const sessionState = reconciled.sessionState;
   const workspaceLookup = reconciled.workspaceLookup;
 
   if (!workspaceLookup?.workspace) {

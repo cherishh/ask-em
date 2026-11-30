@@ -1,7 +1,6 @@
 import type { ProviderAdapter } from '../adapters/types';
 import type {
   Provider,
-  ShortcutBinding,
   ShortcutConfig,
   WorkspaceContextResponseMessage,
 } from '../runtime/protocol';
@@ -18,12 +17,15 @@ import {
 } from './position';
 import { renderContentTooltipHtml, type ContentTooltipSpec } from './tooltip';
 import type { IndicatorAlertLevel, IndicatorUiState, SyncIndicatorTone } from './indicator';
+import { createUiDragController } from './ui-drag';
 import {
   formatBindingKeys,
   getStandaloneTooltipSpec,
   renderPillCopyHtml,
   renderWorkspacePanelHtml,
 } from './ui-render';
+import { matchesShortcut } from './ui-shortcuts';
+import { createUiToastController } from './ui-toast';
 
 export type UiState = IndicatorUiState | 'listening';
 
@@ -52,77 +54,29 @@ export type UiHandlers = {
   onRefreshContext: () => Promise<void>;
 };
 
-type DragState = {
-  pointerId: number;
-  startX: number;
-  startY: number;
-  startLeft: number;
-  startTop: number;
-  moved: boolean;
-};
-
-const DRAG_THRESHOLD_PX = 6;
 const FALLBACK_PILL_WIDTH = 260;
 const FALLBACK_PILL_HEIGHT = 44;
-const TOAST_VISIBLE_MS = 20_000;
 
-function matchesShortcut(event: KeyboardEvent, binding: ShortcutBinding): boolean {
-  const apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
-  let modifierMatch: boolean;
-  if (apple) {
-    if (binding.meta && !binding.ctrl) {
-      modifierMatch = event.metaKey && !event.ctrlKey;
-    } else if (binding.ctrl && !binding.meta) {
-      modifierMatch = event.metaKey && !event.ctrlKey;
-    } else {
-      modifierMatch = event.metaKey === binding.meta && event.ctrlKey === binding.ctrl;
-    }
-  } else if (binding.meta && !binding.ctrl) {
-    modifierMatch = event.ctrlKey && !event.metaKey;
-  } else if (binding.ctrl && !binding.meta) {
-    modifierMatch = event.ctrlKey && !event.metaKey;
-  } else {
-    modifierMatch = event.ctrlKey === binding.ctrl && event.metaKey === binding.meta;
-  }
+export type ContentUiOptions = {
+  container?: HTMLElement;
+};
 
-  return (
-    matchesShortcutKey(event, binding) &&
-    modifierMatch &&
-    event.shiftKey === binding.shift &&
-    event.altKey === binding.alt
-  );
-}
-
-function matchesShortcutKey(event: KeyboardEvent, binding: ShortcutBinding): boolean {
-  const eventKey = event.key.toLowerCase();
-  const bindingKey = binding.key.toLowerCase();
-
-  if (eventKey === bindingKey) {
-    return true;
-  }
-
-  if (bindingKey === '.' && (event.code === 'Period' || eventKey === '>')) {
-    return true;
-  }
-
-  if (bindingKey === ',' && (event.code === 'Comma' || eventKey === '<')) {
-    return true;
-  }
-
-  return false;
-}
-
-export function createContentUi(adapter: ProviderAdapter, handlers: UiHandlers) {
+export function createContentUi(
+  adapter: ProviderAdapter,
+  handlers: UiHandlers,
+  options: ContentUiOptions = {},
+) {
   const { mountId, className } = adapter.getUiSpec();
   const shellId = `${mountId}-shell`;
+  const hostContainer = options.container ?? document.body;
 
-  let shell = document.getElementById(shellId) as HTMLDivElement | null;
+  let shell = hostContainer.querySelector<HTMLDivElement>(`#${shellId}`);
   if (!shell) {
     shell = document.createElement('div');
     shell.id = shellId;
     shell.className = 'ask-em-sync-shell';
     shell.dataset.dragging = 'false';
-    document.body.appendChild(shell);
+    hostContainer.appendChild(shell);
   }
 
   let panel = shell.querySelector('.ask-em-sync-panel') as HTMLDivElement | null;
@@ -134,38 +88,9 @@ export function createContentUi(adapter: ProviderAdapter, handlers: UiHandlers) 
     shell.appendChild(panel);
   }
 
-  let toast = shell.querySelector('.ask-em-toast') as HTMLDivElement | null;
-  if (!toast) {
-    toast = document.createElement('div');
-    toast.className = 'ask-em-toast';
-    toast.dataset.visible = 'false';
-    toast.dataset.tone = 'neutral';
-    toast.setAttribute('role', 'status');
-    toast.setAttribute('aria-live', 'polite');
-    shell.appendChild(toast);
-  }
+  const toastController = createUiToastController(shell);
 
-  let toastMessage = toast.querySelector('.ask-em-toast-message') as HTMLSpanElement | null;
-  if (!toastMessage) {
-    const existingText = toast.textContent ?? '';
-    toast.textContent = '';
-    toastMessage = document.createElement('span');
-    toastMessage.className = 'ask-em-toast-message';
-    toastMessage.textContent = existingText;
-    toast.appendChild(toastMessage);
-  }
-
-  let toastCloseButton = toast.querySelector('.ask-em-toast-close') as HTMLButtonElement | null;
-  if (!toastCloseButton) {
-    toastCloseButton = document.createElement('button');
-    toastCloseButton.type = 'button';
-    toastCloseButton.className = 'ask-em-toast-close';
-    toastCloseButton.setAttribute('aria-label', 'Close notification');
-    toastCloseButton.textContent = 'x';
-    toast.appendChild(toastCloseButton);
-  }
-
-  let mount = document.getElementById(mountId) as HTMLButtonElement | null;
+  let mount = hostContainer.querySelector<HTMLButtonElement>(`#${mountId}`);
   if (!mount) {
     mount = document.createElement('button');
     mount.type = 'button';
@@ -208,9 +133,9 @@ export function createContentUi(adapter: ProviderAdapter, handlers: UiHandlers) 
   let panelPinned = false;
   let providerToggleBusy = false;
   let currentPlacement = getDefaultIndicatorPlacement();
-  let dragState: DragState | null = null;
-  let suppressClickUntil = 0;
-  let toastTimer: number | null = null;
+  let destroyed = false;
+  let placementGeneration = 0;
+  let lastTooltipHtml: string | null = null;
 
   const getViewportSize = () => ({
     width: window.innerWidth,
@@ -228,6 +153,7 @@ export function createContentUi(adapter: ProviderAdapter, handlers: UiHandlers) 
 
   const closePanel = () => {
     panelPinned = false;
+    lastTooltipHtml = null;
     panel.dataset.visible = 'false';
   };
 
@@ -288,6 +214,7 @@ export function createContentUi(adapter: ProviderAdapter, handlers: UiHandlers) 
   };
 
   const resetPosition = async () => {
+    placementGeneration += 1;
     currentPlacement = getDefaultIndicatorPlacement();
     closePanel();
     applyPlacement();
@@ -306,32 +233,12 @@ export function createContentUi(adapter: ProviderAdapter, handlers: UiHandlers) 
     }
   };
 
-  const clearToastTimer = () => {
-    if (toastTimer !== null) {
-      window.clearTimeout(toastTimer);
-      toastTimer = null;
-    }
-  };
-
-  const hideToast = () => {
-    clearToastTimer();
-    toast.dataset.visible = 'false';
-  };
-
-  const showToast = (message: string, tone: 'neutral' | 'warning' = 'neutral') => {
-    clearToastTimer();
-
-    toastMessage.textContent = message;
-    toast.dataset.tone = tone;
-    toast.dataset.visible = 'true';
-    toastTimer = window.setTimeout(() => {
-      hideToast();
-    }, TOAST_VISIBLE_MS);
-  };
-
   const setPanelVisible = (visible: boolean) => {
     const nextVisible = visible && Boolean(context.workspaceId || context.standaloneReady);
     panel.dataset.visible = String(nextVisible);
+    if (!nextVisible) {
+      lastTooltipHtml = null;
+    }
 
     if (nextVisible) {
       applyPanelPlacement();
@@ -339,8 +246,18 @@ export function createContentUi(adapter: ProviderAdapter, handlers: UiHandlers) 
   };
 
   const renderTooltip = (spec: ContentTooltipSpec) => {
+    const html = renderContentTooltipHtml(spec);
+    if (
+      panel.dataset.mode === 'tooltip' &&
+      panel.dataset.visible === 'true' &&
+      lastTooltipHtml === html
+    ) {
+      return;
+    }
+
     panel.dataset.mode = 'tooltip';
-    panel.innerHTML = renderContentTooltipHtml(spec);
+    panel.innerHTML = html;
+    lastTooltipHtml = html;
     setPanelVisible(true);
   };
 
@@ -371,6 +288,7 @@ export function createContentUi(adapter: ProviderAdapter, handlers: UiHandlers) 
     }
 
     panel.dataset.mode = '';
+    lastTooltipHtml = null;
     const visibleProviders = getVisibleWorkspaceProviders(workspaceSummary.workspace);
     panel.innerHTML = renderWorkspacePanelHtml({
       response,
@@ -382,8 +300,21 @@ export function createContentUi(adapter: ProviderAdapter, handlers: UiHandlers) 
     });
   };
 
+  const dragController = createUiDragController({
+    shell,
+    mount,
+    getMountSize,
+    getViewportSize,
+    onDragStart: closePanel,
+    onDragMove: applyMountPixels,
+    onDragCommit() {
+      placementGeneration += 1;
+      void persistCurrentPlacement();
+    },
+  });
+
   const refreshLayout = () => {
-    if (dragState?.moved) {
+    if (dragController.isMoving()) {
       return;
     }
 
@@ -470,7 +401,7 @@ export function createContentUi(adapter: ProviderAdapter, handlers: UiHandlers) 
   };
 
   const handleMountClick = (event: MouseEvent) => {
-    if (mount.dataset.interactive !== 'true' || Date.now() < suppressClickUntil) {
+    if (mount.dataset.interactive !== 'true' || dragController.isClickSuppressed()) {
       return;
     }
 
@@ -491,8 +422,8 @@ export function createContentUi(adapter: ProviderAdapter, handlers: UiHandlers) 
   };
   mount.addEventListener('click', handleMountClick);
 
-  const handleMountMouseMove = () => {
-    if (dragState || panelPinned || (!context.workspaceId && !context.standaloneReady)) {
+  const handleMountMouseEnter = () => {
+    if (dragController.isActive() || panelPinned || (!context.workspaceId && !context.standaloneReady)) {
       return;
     }
 
@@ -505,7 +436,7 @@ export function createContentUi(adapter: ProviderAdapter, handlers: UiHandlers) 
 
     renderStandaloneTooltip();
   };
-  mount.addEventListener('mousemove', handleMountMouseMove);
+  mount.addEventListener('mouseenter', handleMountMouseEnter);
 
   const handleMountMouseLeave = () => {
     if (!panelPinned) {
@@ -513,80 +444,6 @@ export function createContentUi(adapter: ProviderAdapter, handlers: UiHandlers) 
     }
   };
   mount.addEventListener('mouseleave', handleMountMouseLeave);
-
-  const handleMountPointerDown = (event: PointerEvent) => {
-    if (event.button !== 0 || mount.dataset.visible === 'false') {
-      return;
-    }
-
-    const rect = mount.getBoundingClientRect();
-    dragState = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      startLeft: rect.left,
-      startTop: rect.top,
-      moved: false,
-    };
-    mount.setPointerCapture(event.pointerId);
-  };
-  mount.addEventListener('pointerdown', handleMountPointerDown);
-
-  const finishDrag = (pointerId: number) => {
-    if (!dragState || dragState.pointerId !== pointerId) {
-      return;
-    }
-
-    if (dragState.moved) {
-      shell.dataset.dragging = 'false';
-      suppressClickUntil = Date.now() + 250;
-      void persistCurrentPlacement();
-    }
-
-    if (mount.hasPointerCapture(pointerId)) {
-      mount.releasePointerCapture(pointerId);
-    }
-
-    dragState = null;
-    shell.dataset.dragging = 'false';
-  };
-
-  const handleMountPointerMove = (event: PointerEvent) => {
-    if (!dragState || dragState.pointerId !== event.pointerId) {
-      return;
-    }
-
-    const deltaX = event.clientX - dragState.startX;
-    const deltaY = event.clientY - dragState.startY;
-
-    if (!dragState.moved && Math.hypot(deltaX, deltaY) < DRAG_THRESHOLD_PX) {
-      return;
-    }
-
-    if (!dragState.moved) {
-      dragState.moved = true;
-      closePanel();
-      shell.dataset.dragging = 'true';
-    }
-
-    const clamped = clampIndicatorPixels(
-      {
-        left: dragState.startLeft + deltaX,
-        top: dragState.startTop + deltaY,
-      },
-      getMountSize(),
-      getViewportSize(),
-    );
-
-    applyMountPixels(clamped.left, clamped.top);
-  };
-  mount.addEventListener('pointermove', handleMountPointerMove);
-
-  const handleMountPointerUp = (event: PointerEvent) => {
-    finishDrag(event.pointerId);
-  };
-  mount.addEventListener('pointerup', handleMountPointerUp);
-  mount.addEventListener('pointercancel', handleMountPointerUp);
 
   const handlePanelClick = (event: MouseEvent) => {
     const toggle = (event.target as HTMLElement).closest<HTMLButtonElement>('.ask-em-panel-switch');
@@ -637,7 +494,14 @@ export function createContentUi(adapter: ProviderAdapter, handlers: UiHandlers) 
       return;
     }
 
-    if (!mount.contains(event.target as Node) && !panel.contains(event.target as Node)) {
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+    const target = event.target as Node | null;
+    const insideUi =
+      path.length > 0
+        ? path.includes(mount) || path.includes(panel)
+        : Boolean(target && (mount.contains(target) || panel.contains(target)));
+
+    if (!insideUi) {
       closePanel();
     }
   };
@@ -685,11 +549,11 @@ export function createContentUi(adapter: ProviderAdapter, handlers: UiHandlers) 
     applyPlacement();
   };
   window.addEventListener('resize', handleWindowResize);
-  toastCloseButton.addEventListener('click', hideToast);
 
   applyPlacement();
+  const initialPlacementGeneration = placementGeneration;
   void loadIndicatorPlacement(adapter.name).then((savedPlacement) => {
-    if (!savedPlacement) {
+    if (destroyed || placementGeneration !== initialPlacementGeneration || !savedPlacement) {
       return;
     }
 
@@ -722,7 +586,7 @@ export function createContentUi(adapter: ProviderAdapter, handlers: UiHandlers) 
     setAlertLevel(level: IndicatorAlertLevel) {
       mount.dataset.alertLevel = level;
     },
-    showToast,
+    showToast: toastController.show,
     setContext(nextContext: UiContext) {
       context.workspaceId = nextContext.workspaceId;
       context.providerEnabled = nextContext.providerEnabled;
@@ -751,19 +615,21 @@ export function createContentUi(adapter: ProviderAdapter, handlers: UiHandlers) 
       await resetPosition();
     },
     destroy() {
-      clearToastTimer();
-      toastCloseButton.removeEventListener('click', hideToast);
+      if (destroyed) {
+        return;
+      }
+      destroyed = true;
+
+      dragController.destroy();
+      toastController.destroy();
       mount.removeEventListener('click', handleMountClick);
-      mount.removeEventListener('mousemove', handleMountMouseMove);
+      mount.removeEventListener('mouseenter', handleMountMouseEnter);
       mount.removeEventListener('mouseleave', handleMountMouseLeave);
-      mount.removeEventListener('pointerdown', handleMountPointerDown);
-      mount.removeEventListener('pointermove', handleMountPointerMove);
-      mount.removeEventListener('pointerup', handleMountPointerUp);
-      mount.removeEventListener('pointercancel', handleMountPointerUp);
       panel.removeEventListener('click', handlePanelClick);
       document.removeEventListener('pointerdown', handleDocumentPointerDown);
       document.removeEventListener('keydown', handleDocumentKeyDown);
       window.removeEventListener('resize', handleWindowResize);
+      shell.remove();
     },
   };
 }

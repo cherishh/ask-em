@@ -9,6 +9,7 @@ import {
 } from './submit-fingerprint';
 import {
   isSubmissionSuppressed,
+  setSubmissionSuppressionGrace,
   suppressObservedSubmissions,
   type SubmitSuppressionState,
 } from './submit-suppression';
@@ -41,6 +42,14 @@ export function suppressSubmitRuntime(
   now = Date.now(),
 ) {
   suppressObservedSubmissions(submitRuntime, durationMs, now);
+}
+
+export function finishSubmitRuntimeSuppression(
+  submitRuntime: SubmitRuntime,
+  graceMs: number,
+  now = Date.now(),
+) {
+  setSubmissionSuppressionGrace(submitRuntime, graceMs, now);
 }
 
 export function rememberProgrammaticSubmitInRuntime(

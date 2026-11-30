@@ -175,6 +175,16 @@ function isGeminiSendButtonEnabled(button: HTMLElement | null): boolean {
   const stateElement = button.closest<HTMLElement>('gem-icon-button.send-button, .send-button') ?? button;
   const className = typeof button.className === 'string' ? button.className.toLowerCase() : '';
   const stateClassName = typeof stateElement.className === 'string' ? stateElement.className.toLowerCase() : '';
+  const ariaLabel = (button.getAttribute('aria-label') ?? '').toLowerCase();
+
+  if (
+    className.includes('stop') ||
+    stateClassName.includes('stop') ||
+    ariaLabel.includes('stop') ||
+    ariaLabel.includes('停止')
+  ) {
+    return false;
+  }
 
   return (
     !button.hasAttribute('disabled') &&
@@ -316,6 +326,7 @@ export const geminiAdapter = createDomProviderAdapter({
     'gem-icon-button.send-button',
   ],
   isSendButtonEnabled: isGeminiSendButtonEnabled,
+  retryUnconsumedSubmitTimeoutMs: 8_000,
   isErrorPage() {
     return detectHardErrorPage({
       surfaceKeywords: [

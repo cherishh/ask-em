@@ -13,10 +13,12 @@ export function isVisible(element: Element | null): element is HTMLElement {
 
 export function queryVisible(selectors: string[]): HTMLElement | null {
   for (const selector of selectors) {
-    const element = document.querySelector(selector);
+    const elements = document.querySelectorAll(selector);
 
-    if (isVisible(element)) {
-      return element;
+    for (const element of elements) {
+      if (isVisible(element)) {
+        return element;
+      }
     }
   }
 
@@ -51,7 +53,7 @@ function getVisibleText(element: HTMLElement): string {
 }
 
 function isInIgnoredDetectionSubtree(element: Element): boolean {
-  return element.closest("[id^='ask-em-'], .ask-em-sync-shell") !== null;
+  return element.closest("ask-em-ui, [id^='ask-em-'], .ask-em-sync-shell") !== null;
 }
 
 function shouldIgnoreDetectionSubtree(element: Element): boolean {

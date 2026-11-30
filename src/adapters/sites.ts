@@ -1,4 +1,4 @@
-import type { Provider } from '../runtime/protocol';
+import { ALL_PROVIDERS, PROVIDER_BY_ID, type Provider } from '../runtime/protocol';
 
 export interface SiteInfo {
   name: Provider;
@@ -8,11 +8,10 @@ export interface SiteInfo {
   extractSessionId(url: string): string | null;
 }
 
-export const SUPPORTED_SITES: SiteInfo[] = [
-  {
-    name: 'claude',
-    origin: 'https://claude.ai',
-    matches: ['*://claude.ai/*'],
+type SiteRoutingRules = Pick<SiteInfo, 'isBlankChatUrl' | 'extractSessionId'>;
+
+const SITE_ROUTING_BY_PROVIDER: Record<Provider, SiteRoutingRules> = {
+  claude: {
     isBlankChatUrl(url) {
       const pathname = new URL(url).pathname;
       return pathname === '/' || pathname.startsWith('/new');
@@ -21,10 +20,7 @@ export const SUPPORTED_SITES: SiteInfo[] = [
       return extractLastPathSegment(url, '/chat/');
     },
   },
-  {
-    name: 'chatgpt',
-    origin: 'https://chatgpt.com',
-    matches: ['*://chatgpt.com/*'],
+  chatgpt: {
     isBlankChatUrl(url) {
       const pathname = new URL(url).pathname;
       const sessionId = extractLastPathSegment(url, '/c/');
@@ -35,10 +31,7 @@ export const SUPPORTED_SITES: SiteInfo[] = [
       return isChatgptProvisionalSessionId(sessionId) ? null : sessionId;
     },
   },
-  {
-    name: 'gemini',
-    origin: 'https://gemini.google.com',
-    matches: ['*://gemini.google.com/*'],
+  gemini: {
     isBlankChatUrl(url) {
       return new URL(url).pathname === '/app';
     },
@@ -46,10 +39,7 @@ export const SUPPORTED_SITES: SiteInfo[] = [
       return extractLastPathSegment(url, '/app/');
     },
   },
-  {
-    name: 'kimi',
-    origin: 'https://www.kimi.com',
-    matches: ['*://www.kimi.com/*'],
+  kimi: {
     isBlankChatUrl(url) {
       const pathname = new URL(url).pathname;
       return pathname === '/' || pathname === '/chat' || pathname === '/chat/';
@@ -59,10 +49,7 @@ export const SUPPORTED_SITES: SiteInfo[] = [
       return sessionId === 'history' ? null : sessionId;
     },
   },
-  {
-    name: 'deepseek',
-    origin: 'https://chat.deepseek.com',
-    matches: ['*://chat.deepseek.com/*'],
+  deepseek: {
     isBlankChatUrl(url) {
       const pathname = new URL(url).pathname;
       return pathname === '/' || pathname.startsWith('/new');
@@ -71,10 +58,7 @@ export const SUPPORTED_SITES: SiteInfo[] = [
       return extractLastPathSegment(url, '/a/chat/s/');
     },
   },
-  {
-    name: 'manus',
-    origin: 'https://manus.im',
-    matches: ['*://manus.im/*'],
+  manus: {
     isBlankChatUrl(url) {
       const pathname = new URL(url).pathname;
       return pathname === '/' || pathname === '/app' || pathname === '/app/';
@@ -83,10 +67,7 @@ export const SUPPORTED_SITES: SiteInfo[] = [
       return extractLastPathSegment(url, '/app/');
     },
   },
-  {
-    name: 'grok',
-    origin: 'https://grok.com',
-    matches: ['*://grok.com/*'],
+  grok: {
     isBlankChatUrl(url) {
       const pathname = new URL(url).pathname;
       return pathname === '/' || pathname === '/c' || pathname === '/c/';
@@ -95,10 +76,40 @@ export const SUPPORTED_SITES: SiteInfo[] = [
       return extractLastPathSegment(url, '/c/');
     },
   },
-];
+};
+
+const SITE_INFO_BY_PROVIDER: Record<Provider, SiteInfo> = Object.fromEntries(
+  ALL_PROVIDERS.map((provider) => {
+    const metadata = PROVIDER_BY_ID[provider];
+    const routing = SITE_ROUTING_BY_PROVIDER[provider];
+
+    return [
+      provider,
+      {
+        name: provider,
+        origin: metadata.origin,
+        matches: [...metadata.matches],
+        isBlankChatUrl: routing.isBlankChatUrl,
+        extractSessionId: routing.extractSessionId,
+      },
+    ];
+  }),
+) as Record<Provider, SiteInfo>;
+
+export const SUPPORTED_SITES: SiteInfo[] = ALL_PROVIDERS.map(
+  (provider) => SITE_INFO_BY_PROVIDER[provider],
+);
 
 function isChatgptProvisionalSessionId(sessionId: string | null): boolean {
-  return sessionId?.startsWith('WEB:') ?? false;
+  if (!sessionId) {
+    return false;
+  }
+
+  try {
+    return decodeURIComponent(sessionId).startsWith('local-chatgpt:');
+  } catch {
+    return sessionId.startsWith('local-chatgpt:');
+  }
 }
 
 function extractLastPathSegment(url: string, prefix: string): string | null {
@@ -126,7 +137,7 @@ export function getSiteInfo(url: string): SiteInfo | null {
 }
 
 export function getSiteInfoByProvider(provider: Provider): SiteInfo {
-  const siteInfo = SUPPORTED_SITES.find((site) => site.name === provider);
+  const siteInfo = SITE_INFO_BY_PROVIDER[provider];
 
   if (!siteInfo) {
     throw new Error(`Unknown provider: ${provider}`);

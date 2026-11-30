@@ -798,4 +798,83 @@ describe('dom provider adapter submit detection', () => {
     }));
     unsubscribe?.();
   });
+
+  it('retries clicking when an initial cold-start submit click leaves the prompt unconsumed', async () => {
+    vi.useFakeTimers();
+    try {
+      document.body.innerHTML = `
+        <form>
+          <div id="composer" contenteditable="true">cold start prompt</div>
+          <button id="send" type="button">Send</button>
+        </form>
+      `;
+
+      const composer = document.getElementById('composer') as HTMLElement;
+      const sendButton = document.getElementById('send') as HTMLButtonElement;
+      let clickCount = 0;
+      sendButton.addEventListener('click', () => {
+        clickCount += 1;
+        if (clickCount >= 2) {
+          composer.textContent = '';
+        }
+      });
+
+      const adapter = createDomProviderAdapter({
+        provider: 'gemini',
+        mountId: 'ask-em-gemini-ui',
+        className: 'ask-em-gemini-ui',
+        composerSelectors: ['#composer'],
+        sendButtonSelectors: ['#send'],
+        submitWaitMs: 0,
+        retryUnconsumedSubmitTimeoutMs: 4_000,
+      });
+
+      const submitPromise = adapter.composer?.submit();
+      await vi.advanceTimersByTimeAsync(1_500);
+      await submitPromise;
+
+      expect(clickCount).toBe(2);
+      expect(composer.textContent).toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not retry clicking once the first submit click clears the composer', async () => {
+    vi.useFakeTimers();
+    try {
+      document.body.innerHTML = `
+        <form>
+          <div id="composer" contenteditable="true">normal prompt</div>
+          <button id="send" type="button">Send</button>
+        </form>
+      `;
+
+      const composer = document.getElementById('composer') as HTMLElement;
+      const sendButton = document.getElementById('send') as HTMLButtonElement;
+      let clickCount = 0;
+      sendButton.addEventListener('click', () => {
+        clickCount += 1;
+        composer.textContent = '';
+      });
+
+      const adapter = createDomProviderAdapter({
+        provider: 'gemini',
+        mountId: 'ask-em-gemini-ui',
+        className: 'ask-em-gemini-ui',
+        composerSelectors: ['#composer'],
+        sendButtonSelectors: ['#send'],
+        submitWaitMs: 0,
+        retryUnconsumedSubmitTimeoutMs: 4_000,
+      });
+
+      const submitPromise = adapter.composer?.submit();
+      await vi.advanceTimersByTimeAsync(500);
+      await submitPromise;
+
+      expect(clickCount).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

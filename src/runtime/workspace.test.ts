@@ -8,8 +8,6 @@ import {
   type SessionState,
 } from './protocol';
 import {
-  makeClaimedTab,
-  makeConversationRef,
   makeLocalState,
   makeSessionState,
   makeWorkspace,

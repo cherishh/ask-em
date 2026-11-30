@@ -1,8 +1,21 @@
+:host {
+  all: initial;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
 .ask-em-sync-shell {
   position: fixed;
   inset: 0;
   z-index: 2147483647;
   pointer-events: none;
+  font-family: "Avenir Next", "Segoe UI", sans-serif;
+  line-height: 1.4;
+  color: rgba(15, 23, 42, 0.88);
 }
 
 .ask-em-sync-pill {
@@ -11,7 +24,9 @@
   align-items: center;
   gap: 8px;
   min-height: 44px;
+  margin: 0;
   padding: 10px 16px;
+  text-align: left;
   border-radius: 999px;
   border: 1px solid rgba(15, 23, 42, 0.22);
   background: rgba(255, 252, 246, 0.96);

@@ -134,6 +134,7 @@ describe('content bootstrap wiring', () => {
           addListener: vi.fn((listener) => {
             runtimeListener = listener;
           }),
+          removeListener: vi.fn(),
         },
       },
     });
@@ -471,5 +472,70 @@ describe('content bootstrap wiring', () => {
       'visibilitychange',
       expect.any(Function),
     );
+    expect(chrome.runtime.onMessage.removeListener).toHaveBeenCalledWith(expect.any(Function));
+  });
+
+  it('wires cleanup through ctx.onInvalidated and forwards container when provided', async () => {
+    const unsubscribe = vi.fn();
+    const destroyUi = vi.fn();
+    const invalidatedCallbacks: Array<() => void> = [];
+    uiMocks.createContentUi.mockReturnValue({
+      ...ui,
+      destroy: destroyUi,
+    });
+    const fakeContainer = {} as HTMLElement;
+
+    const { bootstrapContentScript } = await import('./bootstrap');
+    const cleanup = bootstrapContentScript(
+      {
+        name: 'claude',
+        getUiSpec() {
+          return {
+            mountId: 'ask-em-test-ui',
+            className: 'ask-em-provider-ui ask-em-provider-ui-claude',
+          };
+        },
+        session: {
+          getStatus: () => status,
+          getCurrentUrl: () => status.currentUrl,
+          canDeliverPrompt: () => true,
+        },
+        composer: {
+          subscribeToUserSubmissions(onSubmit) {
+            submitHandler = onSubmit;
+            return unsubscribe;
+          },
+          setComposerText: vi.fn(),
+          submit: vi.fn(),
+        },
+      },
+      {
+        ctx: {
+          onInvalidated: vi.fn((cb: () => void) => {
+            invalidatedCallbacks.push(cb);
+            return () => {};
+          }),
+        },
+        container: fakeContainer,
+      },
+    );
+
+    await flushMicrotasks();
+
+    expect(uiMocks.createContentUi).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      { container: fakeContainer },
+    );
+    expect(beforeUnloadHandler).toBeNull();
+    expect(invalidatedCallbacks).toHaveLength(1);
+
+    invalidatedCallbacks[0]?.();
+    // Calling cleanup again must be idempotent.
+    cleanup();
+
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(destroyUi).toHaveBeenCalledTimes(1);
+    expect(chrome.runtime.onMessage.removeListener).toHaveBeenCalledTimes(1);
   });
 });

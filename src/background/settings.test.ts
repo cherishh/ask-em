@@ -5,10 +5,14 @@ import { makeLocalState, makeSessionState, makeWorkspace } from '../test/builder
 const storageMocks = vi.hoisted(() => ({
   appendDebugLog: vi.fn().mockResolvedValue(undefined),
   clearDebugLogs: vi.fn(),
+  clearLocalState: vi.fn(),
+  clearSessionState: vi.fn(),
   getLocalState: vi.fn(),
   getSessionState: vi.fn(),
   setLocalState: vi.fn(),
   setSessionState: vi.fn(),
+  updateLocalState: vi.fn(),
+  updateSessionState: vi.fn(),
 }));
 
 vi.mock('../runtime/storage', () => storageMocks);
@@ -18,6 +22,26 @@ describe('settings handlers', () => {
     vi.resetModules();
     vi.clearAllMocks();
     storageMocks.setLocalState.mockImplementation(async (state: LocalState) => state);
+    storageMocks.updateLocalState.mockImplementation(
+      async (updater: (state: LocalState) => LocalState | Promise<LocalState>) => {
+        const current = await storageMocks.getLocalState();
+        const next = await updater(current);
+        if (next !== current) {
+          await storageMocks.setLocalState(next);
+        }
+        return next;
+      },
+    );
+    storageMocks.updateSessionState.mockImplementation(
+      async (updater: (state: ReturnType<typeof makeSessionState>) => ReturnType<typeof makeSessionState> | Promise<ReturnType<typeof makeSessionState>>) => {
+        const current = await storageMocks.getSessionState();
+        const next = await updater(current);
+        if (next !== current) {
+          await storageMocks.setSessionState(next);
+        }
+        return next;
+      },
+    );
   });
 
   it('adds newly enabled providers to the default fan-out selection', async () => {

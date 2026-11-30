@@ -1,4 +1,7 @@
+import { ALL_PROVIDERS } from './providers';
 import type { DefaultEnabledProviders, Provider } from './types';
+
+export { ALL_PROVIDERS };
 
 export const MAX_WORKSPACES = 3;
 
@@ -13,8 +16,10 @@ export const DEFAULT_SHOW_DIAGNOSTICS = false;
 export const STORAGE_KEYS = {
   local: 'ask-em-local-state',
   session: 'ask-em-session-state',
+  debugLogs: 'ask-em-debug-logs',
   indicatorPositions: 'ask-em-indicator-positions',
   attachments: 'ask-em-attachment-metadata',
+  pendingGc: 'ask-em-pending-gc',
 } as const;
 
 export const ATTACHMENT_MAX_AGE_MS = 10 * 60 * 1000;
@@ -26,8 +31,6 @@ export const ATTACHMENT_MAX_FILE_BYTES = 25 * 1024 * 1024;
 export const ATTACHMENT_MAX_COUNT = 20;
 
 export const ATTACHMENT_CHUNK_BYTES = 256 * 1024;
-
-export const ALL_PROVIDERS: Provider[] = ['claude', 'chatgpt', 'gemini', 'kimi', 'grok', 'deepseek', 'manus'];
 
 export const DEFAULT_POPUP_PROVIDER_ORDER: Provider[] = [...ALL_PROVIDERS];
 
@@ -56,15 +59,9 @@ export const DEFAULT_ENABLED_PROVIDER_LIST: Provider[] = ['claude', 'chatgpt'];
 export function createDefaultEnabledProviders(
   enabledProviders: Provider[] = DEFAULT_ENABLED_PROVIDER_LIST,
 ): DefaultEnabledProviders {
-  return {
-    claude: enabledProviders.includes('claude'),
-    chatgpt: enabledProviders.includes('chatgpt'),
-    gemini: enabledProviders.includes('gemini'),
-    kimi: enabledProviders.includes('kimi'),
-    deepseek: enabledProviders.includes('deepseek'),
-    manus: enabledProviders.includes('manus'),
-    grok: enabledProviders.includes('grok'),
-  };
+  return Object.fromEntries(
+    ALL_PROVIDERS.map((provider) => [provider, enabledProviders.includes(provider)]),
+  ) as DefaultEnabledProviders;
 }
 
 export function toWorkspaceIndexKey(provider: Provider, sessionId: string): string {

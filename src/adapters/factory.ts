@@ -30,7 +30,6 @@ import {
   getEditableText,
   isElementWithin,
   isVisible,
-  normalizeWhitespace,
   queryVisible,
   setEditableText,
   sleep,
@@ -38,6 +37,11 @@ import {
   waitFor,
   waitForUrlChange,
 } from './dom';
+import {
+  findGenericAttachmentSnapshotLabels,
+  getAttachmentSnapshotContainer,
+  isDeferredSubmitLabelOnly,
+} from './factory-attachments';
 import { getSiteInfoByProvider } from './sites';
 import type { AdapterSnapshot, ProviderAdapter } from './types';
 
@@ -75,6 +79,7 @@ type DomProviderAdapterConfig = {
   isErrorPage?: () => boolean;
   submitWaitMs?: number;
   submitTimeoutMs?: number;
+  retryUnconsumedSubmitTimeoutMs?: number;
   pastedTextAttachmentMinChars?: number;
   isSendButtonEnabled?: (button: HTMLElement) => boolean;
   isUserSubmitButtonEnabled?: (button: HTMLElement) => boolean;
@@ -122,97 +127,6 @@ type DomProviderAdapterConfig = {
   ) => boolean;
 };
 
-const ATTACHMENT_LABEL_SELECTORS = [
-  '[data-testid*="attachment" i]',
-  '[data-testid*="file" i]',
-  '[aria-label*="attachment" i]',
-  '[aria-label*="file" i]',
-  '[class*="attachment" i]',
-  '[class*="file" i]',
-];
-
-function getElementAccessibleText(element: HTMLElement): string {
-  return normalizeWhitespace(
-    [
-      element.getAttribute('aria-label'),
-      element.getAttribute('aria-describedby'),
-      element.getAttribute('title'),
-      element.innerText || element.textContent,
-    ]
-      .filter(Boolean)
-      .join(' '),
-  );
-}
-
-function compactAttachmentText(value: string): string {
-  return normalizeWhitespace(value).replace(/\s+/g, '').toLowerCase();
-}
-
-function containsCapturedAttachmentName(
-  text: string,
-  capturedAttachments: AttachmentRef[],
-): boolean {
-  const compactText = compactAttachmentText(text);
-  return capturedAttachments.some((attachment) => {
-    const compactName = compactAttachmentText(attachment.name);
-    return compactName.length > 0 && compactText.includes(compactName);
-  });
-}
-
-function isDeferredSubmitLabelOnly(text: string): boolean {
-  return /^(you said|user said|你说|你发送了)[:：]?$/i.test(
-    normalizeWhitespace(text),
-  );
-}
-
-function findGenericAttachmentSnapshotLabels(
-  container: ParentNode,
-  capturedAttachments: AttachmentRef[],
-): string[] {
-  if (!(container instanceof Element || container instanceof Document)) {
-    return [];
-  }
-
-  const candidates = ATTACHMENT_LABEL_SELECTORS.flatMap((selector) =>
-    Array.from(container.querySelectorAll<HTMLElement>(selector)),
-  )
-    .filter((element, index, elements) => elements.indexOf(element) === index)
-    .filter(isVisible)
-    .filter((element) =>
-      containsCapturedAttachmentName(
-        getElementAccessibleText(element),
-        capturedAttachments,
-      ),
-    );
-
-  return candidates
-    .filter(
-      (candidate) =>
-        !candidates.some(
-          (other) => other !== candidate && candidate.contains(other),
-        ),
-    )
-    .map(getElementAccessibleText)
-    .filter(Boolean);
-}
-
-function getAttachmentSnapshotContainer(
-  composer: HTMLElement | null,
-  sendButton: HTMLElement | null,
-): ParentNode {
-  const form = composer?.closest('form') ?? sendButton?.closest('form') ?? null;
-  if (form) {
-    return form;
-  }
-
-  return (
-    composer?.parentElement?.parentElement?.parentElement ??
-    composer?.parentElement?.parentElement ??
-    sendButton?.parentElement?.parentElement ??
-    document
-  );
-}
-
 export function createDomProviderAdapter(
   config: DomProviderAdapterConfig,
 ): ProviderAdapter {
@@ -250,7 +164,9 @@ export function createDomProviderAdapter(
   const isSendButtonEnabled = (button: HTMLElement) =>
     config.isSendButtonEnabled
       ? config.isSendButtonEnabled(button)
-      : !button.hasAttribute('disabled');
+      : isVisible(button) &&
+        !button.hasAttribute('disabled') &&
+        button.getAttribute('aria-disabled') !== 'true';
   const isUserSubmitButtonEnabled = (button: HTMLElement) =>
     config.isUserSubmitButtonEnabled
       ? config.isUserSubmitButtonEnabled(button)
@@ -597,13 +513,12 @@ export function createDomProviderAdapter(
         };
 
         const handleKeydown = (event: KeyboardEvent) => {
+          if (event.key !== 'Enter' || event.shiftKey || event.isComposing) {
+            return;
+          }
+
           const composer = findComposer();
-          if (
-            event.key === 'Enter' &&
-            !event.shiftKey &&
-            !event.isComposing &&
-            isElementWithin(event.target, composer)
-          ) {
+          if (isElementWithin(event.target, composer)) {
             onSubmit(buildUserSubmissionPayload(getEditableText(composer)));
           }
         };
@@ -840,14 +755,60 @@ export function createDomProviderAdapter(
           options?.timeoutMs ?? config.submitTimeoutMs ?? 2_000,
         );
 
+        const composerBefore = findComposer();
+        const textBefore = getEditableText(composerBefore).trim();
+        const urlBefore = window.location.href;
+
         if (sendButton && isSendButtonEnabled(sendButton)) {
           triggerPointerClick(sendButton);
+        } else if (composerBefore) {
+          dispatchEnterKey(composerBefore);
+          return;
+        } else {
           return;
         }
 
-        const composer = findComposer();
-        if (composer) {
-          dispatchEnterKey(composer);
+        const configuredRetryTimeoutMs = config.retryUnconsumedSubmitTimeoutMs ?? 0;
+        const retryTimeoutMs =
+          options?.timeoutMs !== undefined
+            ? Math.min(configuredRetryTimeoutMs, options.timeoutMs)
+            : configuredRetryTimeoutMs;
+        if (retryTimeoutMs <= 0 || !textBefore) {
+          return;
+        }
+
+        const retryIntervalMs = 1_000;
+        const pollMs = 250;
+        const startedAt = Date.now();
+        let lastClickAt = startedAt;
+        let retryCount = 0;
+
+        while (Date.now() - startedAt < retryTimeoutMs) {
+          await sleep(pollMs);
+
+          if (window.location.href !== urlBefore) {
+            return;
+          }
+
+          const currentComposer = findComposer();
+          if (!currentComposer || getEditableText(currentComposer).trim() !== textBefore) {
+            return;
+          }
+
+          const currentButton = findSendButton();
+          if (!currentButton || !isSendButtonEnabled(currentButton)) {
+            return;
+          }
+
+          if (Date.now() - lastClickAt >= retryIntervalMs) {
+            retryCount += 1;
+            if (retryCount % 2 === 1) {
+              currentButton.click();
+            } else {
+              triggerPointerClick(currentButton);
+            }
+            lastClickAt = Date.now();
+          }
         }
       },
     },

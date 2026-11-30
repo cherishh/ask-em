@@ -1,9 +1,9 @@
 import type { ProviderAdapter, UserSubmissionPayload } from '../adapters/types';
 import {
   type AttachmentRef,
-  type Provider,
   type ProviderDeliveryResult,
   getProviderDeliveryAttachments,
+  PROVIDER_LABELS,
   PROVIDER_UPLOAD_CAPABILITIES,
 } from '../runtime/protocol';
 import {
@@ -20,16 +20,6 @@ import type { ContentStateController, SubmitResponse } from './state';
 
 type SubmitInput = string | UserSubmissionPayload;
 type SubmitUiContext = ReturnType<ContentStateController['getUiContext']>;
-
-const PROVIDER_LABELS: Record<Provider, string> = {
-  claude: 'Claude',
-  chatgpt: 'ChatGPT',
-  gemini: 'Gemini',
-  kimi: 'Kimi',
-  deepseek: 'DeepSeek',
-  manus: 'Manus',
-  grok: 'Grok',
-};
 
 function normalizeSubmitInput(input: SubmitInput): UserSubmissionPayload {
   if (typeof input === 'string') {
@@ -137,6 +127,8 @@ export function createSubmitController(
     const content = payload.text;
     const trimmedContent = content.trim();
     if (state.isSubmissionSuppressed()) {
+      state.shouldSuppressProgrammaticSubmit(content);
+      payload.onConsumed?.();
       return;
     }
 
@@ -178,6 +170,7 @@ export function createSubmitController(
         message: 'Skipped programmatic submit echo',
         detail: content.slice(0, 120),
       });
+      payload.onConsumed?.();
       return;
     }
 
@@ -350,6 +343,9 @@ export function createSubmitController(
     reportUserSubmit,
     suppressObservedSubmissionsFor(durationMs: number) {
       state.suppressObservedSubmissions(durationMs);
+    },
+    finishDeliverySuppression(graceMs: number) {
+      state.finishDeliverySuppression(graceMs);
     },
     rememberProgrammaticSubmit(content: string) {
       state.rememberProgrammaticSubmit(content);

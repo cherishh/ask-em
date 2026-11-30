@@ -2,11 +2,9 @@ import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 
 const ALLOWED_PROVIDER_REQUESTS = new Set([
   'Perplexity',
-  'Grok',
   'Meta AI',
   'Mistral',
   'Qwen',
-  'Kimi',
   'Doubao',
   'Poe',
 ]);

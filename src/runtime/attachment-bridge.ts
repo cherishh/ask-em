@@ -4,10 +4,18 @@ export const ASK_EM_TRANSIENT_FILES = 'ASK_EM_TRANSIENT_FILES';
 export const ASK_EM_FILE_INPUT_SOURCE_CAPTURE_EVENT =
   'ask-em:file-input-source-capture';
 export const ASK_EM_TRANSIENT_FILE_INPUT_DELIVERY = 'ASK_EM_TRANSIENT_FILE_INPUT_DELIVERY';
+export const ASK_EM_TRANSIENT_FILE_INPUT_CANCEL = 'ASK_EM_TRANSIENT_FILE_INPUT_CANCEL';
 export const ASK_EM_TRANSIENT_FILE_INPUT_DELIVERY_RESULT = 'ASK_EM_TRANSIENT_FILE_INPUT_DELIVERY_RESULT';
 export const ASK_EM_FILE_INPUT_DELIVERY = 'ASK_EM_FILE_INPUT_DELIVERY';
 export const ASK_EM_FILE_INPUT_DELIVERY_RESULT = 'ASK_EM_FILE_INPUT_DELIVERY_RESULT';
 export const ASK_EM_FILE_INPUT_TOKEN_ATTRIBUTE = 'data-ask-em-file-input-token';
+
+// Must exceed the worst-case provider menu-navigation budget before the transient
+// file input is clicked (e.g. Manus can take ~7s). The ISOLATED-world wait budget
+// must exceed the MAIN-world arming timeout so ISOLATED never abandons while MAIN
+// is still armed.
+export const TRANSIENT_FILE_INPUT_ARM_TIMEOUT_MS = 10_000;
+export const TRANSIENT_FILE_INPUT_DELIVERY_TIMEOUT_MS = 12_000;
 
 export type AskEmTransientFilesMessage = {
   source: typeof ASK_EM_BRIDGE_SOURCE;
@@ -20,6 +28,12 @@ export type AskEmTransientFileInputDeliveryMessage = {
   type: typeof ASK_EM_TRANSIENT_FILE_INPUT_DELIVERY;
   requestId: string;
   files: File[];
+};
+
+export type AskEmTransientFileInputCancelMessage = {
+  source: typeof ASK_EM_BRIDGE_SOURCE;
+  type: typeof ASK_EM_TRANSIENT_FILE_INPUT_CANCEL;
+  requestId: string;
 };
 
 export type AskEmSerializedFile = {
@@ -131,6 +145,21 @@ export function isAskEmTransientFileInputDeliveryMessage(
     typeof candidate.requestId === 'string' &&
     Array.isArray(candidate.files) &&
     candidate.files.every(isFileLike)
+  );
+}
+
+export function isAskEmTransientFileInputCancelMessage(
+  value: unknown,
+): value is AskEmTransientFileInputCancelMessage {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+
+  const candidate = value as Partial<AskEmTransientFileInputCancelMessage>;
+  return (
+    candidate.source === ASK_EM_BRIDGE_SOURCE &&
+    candidate.type === ASK_EM_TRANSIENT_FILE_INPUT_CANCEL &&
+    typeof candidate.requestId === 'string'
   );
 }
 

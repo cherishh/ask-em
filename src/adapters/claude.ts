@@ -504,7 +504,7 @@ export const claudeAdapter = createDomProviderAdapter({
       container.querySelectorAll<HTMLElement>(
         'button[aria-label*="Remove"], button[aria-label*="remove"], [data-testid*="attachment"], [aria-label*="attachment"]',
       ),
-    );
+    ).filter(isVisible);
     const controlKeys = removeButtons
       .map((element) => element.getAttribute('aria-label') ?? element.textContent ?? '')
       .map((value) => value.trim())

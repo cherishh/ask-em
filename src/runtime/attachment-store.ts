@@ -103,7 +103,7 @@ function waitForTransaction(transaction: IDBTransaction): Promise<void> {
 
 function openAttachmentDb(): Promise<IDBDatabase> {
   if (!attachmentDbPromise) {
-    attachmentDbPromise = new Promise((resolve, reject) => {
+    const opening = new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open(ATTACHMENT_DB_NAME, ATTACHMENT_DB_VERSION);
 
       request.onupgradeneeded = () => {
@@ -112,9 +112,30 @@ function openAttachmentDb(): Promise<IDBDatabase> {
           db.createObjectStore(ATTACHMENT_OBJECT_STORE);
         }
       };
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error ?? new Error('Failed to open attachment store'));
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onclose = () => {
+          if (attachmentDbPromise === opening) {
+            attachmentDbPromise = null;
+          }
+        };
+        db.onversionchange = () => {
+          db.close();
+          if (attachmentDbPromise === opening) {
+            attachmentDbPromise = null;
+          }
+        };
+        resolve(db);
+      };
+      request.onerror = () => {
+        if (attachmentDbPromise === opening) {
+          attachmentDbPromise = null;
+        }
+        reject(request.error ?? new Error('Failed to open attachment store'));
+      };
     });
+
+    attachmentDbPromise = opening;
   }
 
   return attachmentDbPromise;
@@ -310,12 +331,6 @@ export async function appendAttachmentChunk(input: AppendChunkInput): Promise<At
       throw new Error('Attachment chunk exceeds declared size');
     }
 
-    // base64ToBytes returns a fresh, full-length Uint8Array, so its backing buffer
-    // is exactly this chunk — reference it directly (zero-copy) as a Blob part.
-    const parts = pendingBlobParts.get(input.attachmentId) ?? [];
-    parts.push(bytes.buffer as ArrayBuffer);
-    pendingBlobParts.set(input.attachmentId, parts);
-
     const nextMetadata: AttachmentMetadata = {
       ...metadata,
       bytesWritten: nextBytesWritten,
@@ -325,6 +340,14 @@ export async function appendAttachmentChunk(input: AppendChunkInput): Promise<At
       ...state,
       [input.attachmentId]: nextMetadata,
     });
+
+    // Only append to in-memory chunk parts after metadata persistence succeeds,
+    // so a failed storage write never leaves pendingBlobParts out of sync.
+    // base64ToBytes returns a fresh, full-length Uint8Array, so its backing buffer
+    // is exactly this chunk — reference it directly (zero-copy) as a Blob part.
+    const parts = pendingBlobParts.get(input.attachmentId) ?? [];
+    parts.push(bytes.buffer as ArrayBuffer);
+    pendingBlobParts.set(input.attachmentId, parts);
 
     return nextMetadata;
   });
@@ -348,9 +371,11 @@ export async function finalizeAttachment(input: FinalizeAttachmentInput): Promis
 
     // Guards a service-worker restart mid-upload: the persisted bytesWritten can
     // still claim the full size while the in-memory parts only hold the chunks
-    // appended after the restart. Assemble-and-verify fails closed instead of
-    // finalizing a truncated Blob.
+    // appended after the restart. Assemble-and-verify fails closed and cleans up
+    // the broken entry immediately instead of leaving budget reserved until TTL.
     if (blob.size !== metadata.ref.size) {
+      const nextState = await deleteMetadataEntries(state, [input.attachmentId]);
+      await writeMetadataState(nextState);
       throw new Error('Attachment is incomplete');
     }
 
@@ -475,16 +500,42 @@ export async function sweepOrphanAttachmentBlobs(): Promise<number> {
 }
 
 export async function startupSweepAttachments(now = Date.now()): Promise<{ expired: number; orphaned: number }> {
-  const expired = await sweepExpiredAttachments(now);
-  const orphaned = await sweepOrphanAttachmentBlobs();
-  return { expired, orphaned };
+  return attachmentQueue.run(async () => {
+    const initialState = await readMetadataState();
+    const afterExpiredState = await sweepExpiredFromState(initialState, now);
+    const expired = Object.keys(initialState).length - Object.keys(afterExpiredState).length;
+
+    // Any attachment left in `writing` without in-memory chunks was abandoned
+    // across a service-worker restart and can never be finalized cleanly.
+    const abandonedWritingIds = Object.entries(afterExpiredState)
+      .filter(
+        ([attachmentId, metadata]) =>
+          metadata.status === 'writing' && !pendingBlobParts.has(attachmentId),
+      )
+      .map(([attachmentId]) => attachmentId);
+
+    const nextState = await deleteMetadataEntries(afterExpiredState, abandonedWritingIds);
+
+    if (expired > 0 || abandonedWritingIds.length > 0) {
+      await writeMetadataState(nextState);
+    }
+
+    const blobIds = await listBlobIds();
+    const orphanBlobIds = blobIds.filter((blobId) => !nextState[blobId]);
+    await deleteBlobs(orphanBlobIds);
+
+    return {
+      expired,
+      orphaned: abandonedWritingIds.length + orphanBlobIds.length,
+    };
+  });
 }
 
 export async function sweepAttachmentsByOwnerTab(tabId: number): Promise<number> {
   return attachmentQueue.run(async () => {
     const state = await readMetadataState();
     const attachmentIds = Object.entries(state)
-      .filter(([, metadata]) => metadata.ownerTabId === tabId && metadata.status === 'writing' && !metadata.ownerWorkspaceId)
+      .filter(([, metadata]) => metadata.ownerTabId === tabId && !metadata.ownerWorkspaceId)
       .map(([attachmentId]) => attachmentId);
     const nextState = await deleteMetadataEntries(state, attachmentIds);
     await writeMetadataState(nextState);

@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ASK_EM_BRIDGE_SOURCE,
+  ASK_EM_TRANSIENT_FILE_INPUT_CANCEL,
   ASK_EM_TRANSIENT_FILE_INPUT_DELIVERY,
   ASK_EM_TRANSIENT_FILE_INPUT_DELIVERY_RESULT,
 } from '../runtime/protocol';
@@ -120,6 +121,34 @@ describe('transient file input MAIN-world hook', () => {
       ok: false,
       error: 'upload input not found',
     }, window.location.origin);
+
+    teardown();
+  });
+
+  it('disarms a pending delivery when a cancel message arrives', () => {
+    const teardown = installTransientFileInputHook();
+    const input = document.createElement('input');
+    input.type = 'file';
+    const file = new File(['abc'], 'target.pdf', { type: 'application/pdf' });
+
+    window.dispatchEvent(new MessageEvent('message', {
+      data: {
+        source: ASK_EM_BRIDGE_SOURCE,
+        type: ASK_EM_TRANSIENT_FILE_INPUT_DELIVERY,
+        requestId: 'delivery-cancel',
+        files: [file],
+      },
+    }));
+    window.dispatchEvent(new MessageEvent('message', {
+      data: {
+        source: ASK_EM_BRIDGE_SOURCE,
+        type: ASK_EM_TRANSIENT_FILE_INPUT_CANCEL,
+        requestId: 'delivery-cancel',
+      },
+    }));
+
+    input.click();
+    expect(clickBeforeHook).toHaveBeenCalledTimes(1);
 
     teardown();
   });

@@ -92,4 +92,32 @@ describe('classifyDeliveryIssue', () => {
     expect(next.workspaces.w1.memberIssues?.gemini).toBe('upload-failed');
   });
 
+  it('prefers explicit structured issueCode over reason string heuristics', () => {
+    expect(
+      classifyDeliveryIssue({
+        provider: 'grok',
+        ok: false,
+        issueCode: 'private-mode',
+        reason: 'some custom detail',
+      }),
+    ).toBe('private-mode');
+  });
+
+  it('maps private chat to private-mode and keeps readiness timeout as delivery-failed', () => {
+    expect(
+      classifyDeliveryIssue({
+        provider: 'grok',
+        ok: false,
+        reason: 'grok private chat',
+      }),
+    ).toBe('private-mode');
+
+    expect(
+      classifyDeliveryIssue({
+        provider: 'grok',
+        ok: false,
+        reason: 'grok readiness timed out after 40s (last state: not-ready); prompt was not sent',
+      }),
+    ).toBe('delivery-failed');
+  });
 });

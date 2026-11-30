@@ -3,7 +3,9 @@ import { makeLocalState, makeSessionState, makeWorkspace } from '../test/builder
 import { persistPresenceObservation } from './presence-persistence';
 
 const storageMocks = vi.hoisted(() => ({
+  getLocalState: vi.fn(),
   setLocalState: vi.fn(),
+  updateLocalState: vi.fn(),
   upsertClaimedTab: vi.fn(),
 }));
 
@@ -15,6 +17,14 @@ vi.mock('./debug', () => ({
 describe('persistPresenceObservation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    storageMocks.updateLocalState.mockImplementation(async (updater) => {
+      const current = await storageMocks.getLocalState();
+      const next = await updater(current);
+      if (next !== current) {
+        await storageMocks.setLocalState(next);
+      }
+      return next;
+    });
   });
 
   it('does not overwrite the workspace member URL when a read-only Manus report is open', async () => {
@@ -36,6 +46,7 @@ describe('persistPresenceObservation', () => {
         'manus:m-1': 'w1',
       },
     });
+    storageMocks.getLocalState.mockResolvedValue(localState);
 
     const nextLocalState = await persistPresenceObservation({
       localState,

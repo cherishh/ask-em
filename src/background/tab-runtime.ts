@@ -35,7 +35,20 @@ export async function reconcileClaimedTabsWithBrowser(
 
 export async function pingContentTab(tabId: number): Promise<PingResponseMessage | null> {
   try {
-    const response = await chrome.tabs.sendMessage(tabId, { type: 'PING' });
+    const response = (await chrome.tabs.sendMessage(tabId, { type: 'PING' })) as
+      | Partial<PingResponseMessage>
+      | null
+      | undefined;
+    if (
+      !response ||
+      typeof response !== 'object' ||
+      (response.type !== undefined && response.type !== 'PING_RESPONSE') ||
+      typeof response.provider !== 'string' ||
+      typeof response.pageState !== 'string'
+    ) {
+      return null;
+    }
+
     return response as PingResponseMessage;
   } catch {
     return null;
@@ -58,44 +71,104 @@ export async function waitForContentStatus(
 ): Promise<PingResponseMessage | null> {
   const startedAt = Date.now();
   let latestResponse: PingResponseMessage | null = null;
+  let tabClosed = false;
+  let wakeSleep: (() => void) | null = null;
 
-  while (Date.now() - startedAt < timeoutMs) {
-    const response = await pingContentTab(tabId);
+  const onRemovedListener = (removedTabId: number) => {
+    if (removedTabId === tabId) {
+      tabClosed = true;
+      wakeSleep?.();
+    }
+  };
 
-    if (response?.provider === provider) {
-      latestResponse = response;
+  chrome.tabs.onRemoved?.addListener(onRemovedListener);
 
-      if (isTerminalRecoveryPageState(response.pageState)) {
-        return response;
+  try {
+    while (!tabClosed && Date.now() - startedAt < timeoutMs) {
+      const response = await pingContentTab(tabId);
+      if (tabClosed) {
+        return latestResponse;
       }
+
+      if (response?.provider === provider) {
+        latestResponse = response;
+
+        if (isTerminalRecoveryPageState(response.pageState)) {
+          return response;
+        }
+      }
+
+      const remainingMs = timeoutMs - (Date.now() - startedAt);
+      if (tabClosed || remainingMs <= 0) {
+        break;
+      }
+
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          wakeSleep = null;
+          resolve();
+        }, Math.min(250, remainingMs));
+
+        wakeSleep = () => {
+          clearTimeout(timer);
+          wakeSleep = null;
+          resolve();
+        };
+      });
     }
 
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    return latestResponse;
+  } finally {
+    wakeSleep = null;
+    chrome.tabs.onRemoved?.removeListener(onRemovedListener);
   }
-
-  return latestResponse;
 }
 
 export async function waitForTabLoad(tabId: number, timeoutMs = 15_000): Promise<boolean> {
-  const current = await chrome.tabs.get(tabId);
-  if (current.status === 'complete') {
-    return true;
-  }
-
   return new Promise<boolean>((resolve) => {
+    let settled = false;
+
+    const finish = (loaded: boolean) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timeout);
+      chrome.tabs.onUpdated?.removeListener(onUpdatedListener);
+      chrome.tabs.onRemoved?.removeListener(onRemovedListener);
+      resolve(loaded);
+    };
+
     const timeout = setTimeout(() => {
-      chrome.tabs.onUpdated.removeListener(listener);
-      resolve(false);
+      finish(false);
     }, timeoutMs);
 
-    const listener = (updatedTabId: number, changeInfo: { status?: string }) => {
+    const onUpdatedListener = (updatedTabId: number, changeInfo: { status?: string }) => {
       if (updatedTabId === tabId && changeInfo.status === 'complete') {
-        clearTimeout(timeout);
-        chrome.tabs.onUpdated.removeListener(listener);
-        resolve(true);
+        finish(true);
       }
     };
 
-    chrome.tabs.onUpdated.addListener(listener);
+    const onRemovedListener = (removedTabId: number) => {
+      if (removedTabId === tabId) {
+        finish(false);
+      }
+    };
+
+    // Register listeners before checking current tab status so a `complete` or
+    // `removed` transition between `tabs.get` and `addListener` is never missed.
+    chrome.tabs.onUpdated?.addListener(onUpdatedListener);
+    chrome.tabs.onRemoved?.addListener(onRemovedListener);
+
+    void chrome.tabs
+      .get(tabId)
+      .then((current) => {
+        if (current?.status === 'complete') {
+          finish(true);
+        }
+      })
+      .catch(() => {
+        finish(false);
+      });
   });
 }

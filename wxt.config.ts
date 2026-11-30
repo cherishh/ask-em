@@ -1,18 +1,9 @@
 import { defineConfig } from 'wxt';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { PROVIDER_HOST_PERMISSIONS } from './src/runtime/providers';
 
 type EnvMap = Record<string, string | undefined>;
-
-const PROVIDER_HOST_PERMISSIONS = [
-  'https://claude.ai/*',
-  'https://chatgpt.com/*',
-  'https://gemini.google.com/*',
-  'https://www.kimi.com/*',
-  'https://chat.deepseek.com/*',
-  'https://manus.im/*',
-  'https://grok.com/*',
-];
 
 function toOriginPermission(urlValue: string | undefined): string | null {
   const normalized = urlValue?.trim();
@@ -99,7 +90,7 @@ export function createManifestFromEnv(env: EnvMap) {
   return {
     name: "ask'em",
     description: 'Sync chat messages across AI apps',
-    version: '0.1.11',
+    version: '0.1.14',
     permissions: ['storage'],
     host_permissions: PROVIDER_HOST_PERMISSIONS,
     ...(supportHostPermissions.length > 0

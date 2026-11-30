@@ -1,6 +1,7 @@
+import type { Provider, ProviderUploadCapabilitySpec } from './providers';
 import type { ShortcutConfig } from './shortcuts';
 
-export type Provider = 'claude' | 'chatgpt' | 'gemini' | 'kimi' | 'deepseek' | 'manus' | 'grok';
+export type { Provider };
 
 export type PageState = 'ready' | 'login-required' | 'not-ready' | 'error' | 'private-mode' | 'read-only';
 
@@ -34,9 +35,7 @@ export type CapturedAttachment = AttachmentRef & {
     | 'transient-file-input';
 };
 
-export type UploadCapability = {
-  maxFiles: number;
-} | null;
+export type UploadCapability = ProviderUploadCapabilitySpec;
 
 export type ConversationRef = {
   provider: Provider;

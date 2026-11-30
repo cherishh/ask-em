@@ -3,11 +3,20 @@ import {
   createDefaultEnabledProviders,
   normalizePopupProviderOrder,
   STORAGE_KEYS,
+  toClaimedTabKey,
+  type ClaimedTab,
   type DefaultEnabledProviders,
   type Provider,
   type RuntimeMessage,
 } from '../runtime/protocol';
-import { clearDebugLogs, getLocalState, getSessionState, setLocalState, setSessionState } from '../runtime/storage';
+import {
+  clearDebugLogs,
+  clearLocalState,
+  clearSessionState,
+  getSessionState,
+  updateLocalState,
+  updateSessionState,
+} from '../runtime/storage';
 import { clearAllAttachments } from '../runtime/attachment-store';
 import {
   clearWorkspace,
@@ -17,7 +26,11 @@ import {
 } from '../runtime/workspace';
 import { removeClaimedTabsForWorkspace } from './claimed-tabs';
 import { logDebug } from './debug';
-import { scheduleEmptyGroupDeletion } from './gc';
+import {
+  cancelAllScheduledGroupGc,
+  cancelScheduledGroupGc,
+  scheduleEmptyGroupDeletion,
+} from './gc';
 import {
   getClaimedTabIdsForWorkspace,
   notifyAllTabsToRefreshContext,
@@ -55,52 +68,64 @@ function reconcileDefaultFanOutProviders(
 export async function handleWorkspaceClear(
   message: Extract<RuntimeMessage, { type: 'CLEAR_WORKSPACE' | 'CLEAR_WORKSPACE_PROVIDER' }>,
 ) {
-  const [localState, sessionState] = await Promise.all([getLocalState(), getSessionState()]);
-
   if (message.type === 'CLEAR_WORKSPACE') {
-    const targetTabIds = Array.from(
-      new Set(
-        Object.values(sessionState.claimedTabs)
-          .filter((claimedTab) => claimedTab.workspaceId === message.workspaceId)
-          .map((claimedTab) => claimedTab.tabId),
-      ),
-    );
+    await cancelScheduledGroupGc(message.workspaceId);
+
+    let closeTabsOnDeleteSet = false;
+    let targetTabIds: number[] = [];
 
     await Promise.all([
-      setLocalState(clearWorkspace(localState, message.workspaceId)),
-      setSessionState(removeClaimedTabsForWorkspace(sessionState, message.workspaceId)),
+      updateLocalState((current) => {
+        closeTabsOnDeleteSet = current.closeTabsOnDeleteSet ?? false;
+        return clearWorkspace(current, message.workspaceId);
+      }),
+      updateSessionState((current) => {
+        targetTabIds = getClaimedTabIdsForWorkspace(current, message.workspaceId);
+        return removeClaimedTabsForWorkspace(current, message.workspaceId);
+      }),
     ]);
-    if ((localState.closeTabsOnDeleteSet ?? false) && targetTabIds.length > 0) {
+
+    if (closeTabsOnDeleteSet && targetTabIds.length > 0) {
       await Promise.allSettled(targetTabIds.map(async (tabId) => chrome.tabs.remove(tabId)));
     } else {
       await notifyTabsToRefreshContext(targetTabIds);
     }
+
     await logDebug({
       level: 'info',
       scope: 'background',
       workspaceId: message.workspaceId,
       message: 'Cleared workspace',
       detail: `${targetTabIds.length} claimed tabs ${
-        localState.closeTabsOnDeleteSet ?? false ? 'closed' : 'refreshed'
+        closeTabsOnDeleteSet ? 'closed' : 'refreshed'
       }`,
     });
 
     return { ok: true };
   }
 
-  const claimedTab = sessionState.claimedTabs[`${message.workspaceId}:${message.provider}`];
+  const claimedTabKey = toClaimedTabKey(message.workspaceId, message.provider);
+  let claimedTab: ClaimedTab | undefined;
 
-  await Promise.all([
-    setLocalState(clearWorkspaceProvider(localState, message.workspaceId, message.provider)),
-    setSessionState({
-      ...sessionState,
-      claimedTabs: Object.fromEntries(
-        Object.entries(sessionState.claimedTabs).filter(
-          ([key]) => key !== `${message.workspaceId}:${message.provider}`,
-        ),
-      ),
+  const [nextLocalState] = await Promise.all([
+    updateLocalState((current) =>
+      clearWorkspaceProvider(current, message.workspaceId, message.provider),
+    ),
+    updateSessionState((current) => {
+      claimedTab = current.claimedTabs[claimedTabKey];
+      if (!claimedTab) {
+        return current;
+      }
+
+      const nextClaimedTabs = { ...current.claimedTabs };
+      delete nextClaimedTabs[claimedTabKey];
+      return {
+        ...current,
+        claimedTabs: nextClaimedTabs,
+      };
     }),
   ]);
+
   if (claimedTab) {
     await notifyTabsToRefreshContext([claimedTab.tabId]);
   }
@@ -113,7 +138,6 @@ export async function handleWorkspaceClear(
     detail: claimedTab ? `refreshed tab ${claimedTab.tabId}` : 'no claimed tab',
   });
 
-  const nextLocalState = clearWorkspaceProvider(localState, message.workspaceId, message.provider);
   const nextWorkspace = nextLocalState.workspaces[message.workspaceId];
   const isEmptyGroup =
     nextWorkspace &&
@@ -131,22 +155,23 @@ export async function handleSetDefaultEnabledProviders(
   message: Extract<RuntimeMessage, { type: 'SET_DEFAULT_ENABLED_PROVIDERS' }>,
 ) {
   const nextProviders = createDefaultEnabledProviders(message.providers);
-  const localState = await getLocalState();
-  const previousEnabledProviders = toEnabledProviderList(localState.defaultEnabledProviders);
   const enabledProviders = toEnabledProviderList(nextProviders);
 
   if (enabledProviders.length === 0) {
     return { ok: false, reason: 'At least one enabled provider is required' };
   }
 
-  await setLocalState({
-    ...localState,
-    defaultEnabledProviders: nextProviders,
-    defaultFanOutProviders: reconcileDefaultFanOutProviders(
-      localState.defaultFanOutProviders,
-      previousEnabledProviders,
-      enabledProviders,
-    ),
+  await updateLocalState((current) => {
+    const previousEnabledProviders = toEnabledProviderList(current.defaultEnabledProviders);
+    return {
+      ...current,
+      defaultEnabledProviders: nextProviders,
+      defaultFanOutProviders: reconcileDefaultFanOutProviders(
+        current.defaultFanOutProviders,
+        previousEnabledProviders,
+        enabledProviders,
+      ),
+    };
   });
   await logDebug({
     level: 'info',
@@ -160,7 +185,6 @@ export async function handleSetDefaultEnabledProviders(
 export async function handleSetDefaultFanOutProviders(
   message: Extract<RuntimeMessage, { type: 'SET_DEFAULT_FAN_OUT_PROVIDERS' }>,
 ) {
-  const localState = await getLocalState();
   const providers = message.providers
     ? ALL_PROVIDERS.filter((provider) => message.providers?.includes(provider))
     : null;
@@ -169,10 +193,10 @@ export async function handleSetDefaultFanOutProviders(
     return { ok: false, reason: 'At least one default fan-out provider is required' };
   }
 
-  await setLocalState({
-    ...localState,
+  await updateLocalState((current) => ({
+    ...current,
     defaultFanOutProviders: providers,
-  });
+  }));
   await logDebug({
     level: 'info',
     scope: 'background',
@@ -187,13 +211,12 @@ export async function handleSetDefaultFanOutProviders(
 export async function handleSetPopupProviderOrder(
   message: Extract<RuntimeMessage, { type: 'SET_POPUP_PROVIDER_ORDER' }>,
 ) {
-  const localState = await getLocalState();
   const popupProviderOrder = normalizePopupProviderOrder(message.providers);
 
-  await setLocalState({
-    ...localState,
+  await updateLocalState((current) => ({
+    ...current,
     popupProviderOrder,
-  });
+  }));
   await logDebug({
     level: 'info',
     scope: 'background',
@@ -206,14 +229,17 @@ export async function handleSetPopupProviderOrder(
 export async function handleSetWorkspaceProviderEnabled(
   message: Extract<RuntimeMessage, { type: 'SET_WORKSPACE_PROVIDER_ENABLED' }>,
 ) {
-  const [localState, sessionState] = await Promise.all([getLocalState(), getSessionState()]);
-  const nextState = setWorkspaceProviderEnabled(
-    localState,
-    message.workspaceId,
-    message.provider,
-    message.enabled,
-  );
-  await setLocalState(nextState);
+  const [, sessionState] = await Promise.all([
+    updateLocalState((current) =>
+      setWorkspaceProviderEnabled(
+        current,
+        message.workspaceId,
+        message.provider,
+        message.enabled,
+      ),
+    ),
+    getSessionState(),
+  ]);
   await notifyTabsToRefreshContext(getClaimedTabIdsForWorkspace(sessionState, message.workspaceId));
   await logDebug({
     level: 'info',
@@ -228,22 +254,31 @@ export async function handleSetWorkspaceProviderEnabled(
 export async function handleSetWorkspaceProvidersEnabled(
   message: Extract<RuntimeMessage, { type: 'SET_WORKSPACE_PROVIDERS_ENABLED' }>,
 ) {
-  const [localState, sessionState] = await Promise.all([getLocalState(), getSessionState()]);
-  const workspace = localState.workspaces[message.workspaceId];
   const providers = ALL_PROVIDERS.filter((provider) => message.providers.includes(provider));
+  const providerSet = new Set(providers);
+  let updated = false;
 
-  if (!workspace) {
+  const [, sessionState] = await Promise.all([
+    updateLocalState((current) => {
+      const workspace = current.workspaces[message.workspaceId];
+      if (!workspace) {
+        return current;
+      }
+
+      updated = true;
+      const enabledProviders = message.enabled
+        ? Array.from(new Set([...workspace.enabledProviders, ...providers]))
+        : workspace.enabledProviders.filter((provider) => !providerSet.has(provider));
+
+      return setWorkspaceEnabledProviders(current, message.workspaceId, enabledProviders);
+    }),
+    getSessionState(),
+  ]);
+
+  if (!updated) {
     return { ok: true };
   }
 
-  const providerSet = new Set(providers);
-  const enabledProviders = message.enabled
-    ? Array.from(new Set([...workspace.enabledProviders, ...providers]))
-    : workspace.enabledProviders.filter((provider) => !providerSet.has(provider));
-
-  await setLocalState(
-    setWorkspaceEnabledProviders(localState, message.workspaceId, enabledProviders),
-  );
   await notifyTabsToRefreshContext(getClaimedTabIdsForWorkspace(sessionState, message.workspaceId));
   await logDebug({
     level: 'info',
@@ -260,11 +295,10 @@ export async function handleSetWorkspaceProvidersEnabled(
 export async function handleSetShortcuts(
   message: Extract<RuntimeMessage, { type: 'SET_SHORTCUTS' }>,
 ) {
-  const localState = await getLocalState();
-  await setLocalState({
-    ...localState,
+  await updateLocalState((current) => ({
+    ...current,
     shortcuts: message.shortcuts,
-  });
+  }));
   await notifyAllTabsToRefreshContext();
   return { ok: true };
 }
@@ -272,11 +306,10 @@ export async function handleSetShortcuts(
 export async function handleSetGlobalSyncEnabled(
   message: Extract<RuntimeMessage, { type: 'SET_GLOBAL_SYNC_ENABLED' }>,
 ) {
-  const localState = await getLocalState();
-  await setLocalState({
-    ...localState,
+  await updateLocalState((current) => ({
+    ...current,
     globalSyncEnabled: message.enabled,
-  });
+  }));
   await notifyAllTabsToRefreshContext();
   await logDebug({
     level: 'info',
@@ -289,11 +322,10 @@ export async function handleSetGlobalSyncEnabled(
 export async function handleSetAutoSyncNewChatsEnabled(
   message: Extract<RuntimeMessage, { type: 'SET_AUTO_SYNC_NEW_CHATS_ENABLED' }>,
 ) {
-  const localState = await getLocalState();
-  await setLocalState({
-    ...localState,
+  await updateLocalState((current) => ({
+    ...current,
     autoSyncNewChatsEnabled: message.enabled,
-  });
+  }));
   await notifyAllTabsToRefreshContext();
   await logDebug({
     level: 'info',
@@ -306,11 +338,10 @@ export async function handleSetAutoSyncNewChatsEnabled(
 export async function handleSetPauseAfterFirstFanOutEnabled(
   message: Extract<RuntimeMessage, { type: 'SET_PAUSE_AFTER_FIRST_FAN_OUT_ENABLED' }>,
 ) {
-  const localState = await getLocalState();
-  await setLocalState({
-    ...localState,
+  await updateLocalState((current) => ({
+    ...current,
     pauseAfterFirstFanOutEnabled: message.enabled,
-  });
+  }));
   await logDebug({
     level: 'info',
     scope: 'background',
@@ -324,12 +355,10 @@ export async function handleSetPauseAfterFirstFanOutEnabled(
 export async function handleSetDebugLoggingEnabled(
   message: Extract<RuntimeMessage, { type: 'SET_DEBUG_LOGGING_ENABLED' }>,
 ) {
-  const localState = await getLocalState();
-  await setLocalState({
-    ...localState,
+  await updateLocalState((current) => ({
+    ...current,
     debugLoggingEnabled: message.enabled,
-    debugLogs: message.enabled ? localState.debugLogs : [],
-  });
+  }));
 
   if (message.enabled) {
     await logDebug({
@@ -337,6 +366,8 @@ export async function handleSetDebugLoggingEnabled(
       scope: 'background',
       message: 'Debug logging enabled',
     });
+  } else {
+    await clearDebugLogs();
   }
 
   return { ok: true };
@@ -345,22 +376,20 @@ export async function handleSetDebugLoggingEnabled(
 export async function handleSetShowDiagnostics(
   message: Extract<RuntimeMessage, { type: 'SET_SHOW_DIAGNOSTICS' }>,
 ) {
-  const localState = await getLocalState();
-  await setLocalState({
-    ...localState,
+  await updateLocalState((current) => ({
+    ...current,
     showDiagnostics: message.enabled,
-  });
+  }));
   return { ok: true };
 }
 
 export async function handleSetCloseTabsOnDeleteSet(
   message: Extract<RuntimeMessage, { type: 'SET_CLOSE_TABS_ON_DELETE_SET' }>,
 ) {
-  const localState = await getLocalState();
-  await setLocalState({
-    ...localState,
+  await updateLocalState((current) => ({
+    ...current,
     closeTabsOnDeleteSet: message.enabled,
-  });
+  }));
   return { ok: true };
 }
 
@@ -383,11 +412,20 @@ export async function handleResetIndicatorPositions() {
 }
 
 export async function handleClearPersistentStorage() {
+  await cancelAllScheduledGroupGc();
+
   await Promise.all([
-    chrome.storage.local.clear(),
+    clearLocalState(),
+    clearDebugLogs(),
+    clearSessionState(),
+    chrome.storage.local.remove(STORAGE_KEYS.indicatorPositions),
     clearAllAttachments(),
+  ]);
+
+  await Promise.all([
     notifyAllTabsToRefreshContext(),
     notifyAllTabsToResetIndicatorPosition(),
   ]);
+
   return { ok: true };
 }

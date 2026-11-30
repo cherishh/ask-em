@@ -703,6 +703,28 @@ describe('Gemini attachment delivery adapter', () => {
     expect(clickedSend).toBe(true);
   });
 
+  it('does not click the Gemini stop button while a response is already streaming', async () => {
+    document.body.innerHTML = `
+      <div class="text-input-field">
+        <rich-textarea>
+          <div class="ql-editor textarea new-input-ui" role="textbox" aria-label="Enter a prompt for Gemini" contenteditable="true">hello</div>
+        </rich-textarea>
+        <gem-icon-button class="send-button stop" aria-disabled="false">
+          <button aria-label="Stop response"></button>
+        </gem-icon-button>
+      </div>
+    `;
+    const stopButton = document.querySelector<HTMLButtonElement>('button[aria-label="Stop response"]');
+    let clickedStop = false;
+    stopButton?.addEventListener('click', () => {
+      clickedStop = true;
+    });
+
+    await geminiAdapter.composer?.submit({ timeoutMs: 20 });
+
+    expect(clickedStop).toBe(false);
+  });
+
   it('captures multiple Gemini transient upload files from one picker event before submit', () => {
     document.body.innerHTML = `
       <div class="text-input-field with-file-preview">

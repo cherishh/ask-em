@@ -166,11 +166,7 @@ export async function handleUserSubmit(
 
   try {
     const tabId = sender.tab?.id;
-    let {
-      localState,
-      workspaceLookup,
-      createdWorkspace,
-    }: {
+    const prepared: {
       localState: LocalState;
       workspaceLookup: WorkspaceLookupResult;
       createdWorkspace: boolean;
@@ -179,6 +175,8 @@ export async function handleUserSubmit(
       message,
       canCreateWorkspace: canCreateWorkspaceFromSubmit,
     });
+    let { localState } = prepared;
+    const { workspaceLookup, createdWorkspace } = prepared;
 
     if (!workspaceLookup?.workspace) {
       await logDebug({

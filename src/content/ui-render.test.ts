@@ -51,4 +51,23 @@ describe('workspace panel rendering', () => {
     expect(html).toContain('data-all-providers="true"');
     expect(html).toContain('aria-label="Pause all providers"');
   });
+
+  it('escapes HTML tags in workspace labels and shortcut keys', () => {
+    const response = createResponse(['claude', 'chatgpt']);
+    response.workspaceSummary!.workspace.label = '<img src=x onerror=alert(1)> & "test"';
+
+    const html = renderWorkspacePanelHtml({
+      response,
+      currentProvider: 'claude',
+      visibleProviders: ['claude', 'chatgpt'],
+      toggleShortcutKeys: ['Cmd', '<'],
+      previousShortcutKeys: ['Cmd', ','],
+      nextShortcutKeys: ['Cmd', '>'],
+    });
+
+    expect(html).not.toContain('<img ');
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt; &amp; &quot;test&quot;');
+    expect(html).toContain('<kbd>&lt;</kbd>');
+    expect(html).toContain('<kbd>&gt;</kbd>');
+  });
 });

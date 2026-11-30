@@ -1,18 +1,29 @@
 import '../styles/content-ui.css';
-import { getAdapter } from '../adapters/registry';
 import { getSiteInfoByProvider } from '../adapters/sites';
-import type { Provider } from '../runtime/protocol';
+import type { ProviderAdapter } from '../adapters/types';
 import { bootstrapContentScript } from './bootstrap';
 
-export function createProviderContentScript(provider: Provider) {
-  const adapter = getAdapter(provider);
-  const site = getSiteInfoByProvider(provider);
+export function createProviderContentScript(adapter: ProviderAdapter) {
+  const site = getSiteInfoByProvider(adapter.name);
 
   return defineContentScript({
     matches: site.matches,
     runAt: 'document_idle',
-    main() {
-      bootstrapContentScript(adapter);
+    cssInjectionMode: 'ui',
+    async main(ctx) {
+      const ui = await createShadowRootUi(ctx, {
+        name: 'ask-em-ui',
+        position: 'overlay',
+        zIndex: 2147483647,
+        onMount(container) {
+          return bootstrapContentScript(adapter, { ctx, container });
+        },
+        onRemove(cleanup) {
+          cleanup?.();
+        },
+      });
+
+      ui.mount();
     },
   });
 }

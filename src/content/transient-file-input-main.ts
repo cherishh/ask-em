@@ -2,18 +2,17 @@ import {
   ASK_EM_BRIDGE_SOURCE,
   ASK_EM_TRANSIENT_FILES,
   ASK_EM_TRANSIENT_FILE_INPUT_DELIVERY_RESULT,
+  TRANSIENT_FILE_INPUT_ARM_TIMEOUT_MS,
   type AskEmTransientFilesMessage,
   type AskEmTransientFileInputDeliveryResultMessage,
+  isAskEmTransientFileInputCancelMessage,
   isAskEmTransientFileInputDeliveryMessage,
 } from '../runtime/protocol';
-
-// Must exceed the worst-case provider menu-navigation budget before the transient
-// file input is clicked. Manus alone can take ~7s (5s wait for the tools button +
-// 2s wait for the "Add from local files" item), so a 5s arming window would
-// disarm first — the file input click would then fall through to the capture
-// branch and re-post the delivered file as a source attachment instead of
-// injecting it. Keep this comfortably above that budget.
-const TRANSIENT_DELIVERY_TIMEOUT_MS = 10_000;
+import {
+  getPostMessageTargetOrigin,
+  isSameWindowMessageEvent,
+  setNativeFileInputFiles,
+} from './native-file-input';
 
 type TransientHookState = {
   installed: boolean;
@@ -43,7 +42,7 @@ function postTransientFiles(files: File[]) {
     files,
   };
 
-  window.postMessage(message, window.location.origin);
+  window.postMessage(message, getPostMessageTargetOrigin());
 }
 
 function postDeliveryResult(
@@ -55,36 +54,7 @@ function postDeliveryResult(
     type: ASK_EM_TRANSIENT_FILE_INPUT_DELIVERY_RESULT,
     requestId,
     ...result,
-  } satisfies AskEmTransientFileInputDeliveryResultMessage, window.location.origin);
-}
-
-function createFileList(files: File[]): FileList | File[] {
-  if (typeof DataTransfer !== 'function') {
-    return files;
-  }
-
-  const dataTransfer = new DataTransfer();
-  for (const file of files) {
-    dataTransfer.items.add(file);
-  }
-
-  return dataTransfer.files;
-}
-
-function setNativeFileInputFiles(input: HTMLInputElement, files: File[]) {
-  const fileList = createFileList(files);
-
-  try {
-    input.files = fileList as FileList;
-  } catch {
-    Object.defineProperty(input, 'files', {
-      configurable: true,
-      value: fileList,
-    });
-  }
-
-  input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-  input.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+  } satisfies AskEmTransientFileInputDeliveryResultMessage, getPostMessageTargetOrigin());
 }
 
 function clearPendingDelivery(state: TransientHookState) {
@@ -107,11 +77,18 @@ export function installTransientFileInputHook(): () => void {
     installed: true,
     originalClick,
     listener(event) {
-      if (
-        (event.source && event.source !== window) ||
-        (event.origin && event.origin !== window.location.origin) ||
-        !isAskEmTransientFileInputDeliveryMessage(event.data)
-      ) {
+      if (!isSameWindowMessageEvent(event)) {
+        return;
+      }
+
+      if (isAskEmTransientFileInputCancelMessage(event.data)) {
+        if (state.pendingDelivery?.requestId === event.data.requestId) {
+          clearPendingDelivery(state);
+        }
+        return;
+      }
+
+      if (!isAskEmTransientFileInputDeliveryMessage(event.data)) {
         return;
       }
 
@@ -130,7 +107,7 @@ export function installTransientFileInputHook(): () => void {
             ok: false,
             error: 'upload input not found',
           });
-        }, TRANSIENT_DELIVERY_TIMEOUT_MS),
+        }, TRANSIENT_FILE_INPUT_ARM_TIMEOUT_MS),
       };
     },
   };

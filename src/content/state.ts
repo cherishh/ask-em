@@ -17,6 +17,7 @@ import {
 } from './indicator';
 import {
   createInitialSubmitRuntime,
+  finishSubmitRuntimeSuppression,
   isSubmitRuntimeSuppressed,
   rememberProgrammaticSubmitInRuntime,
   rememberSubmitFingerprintInRuntime,
@@ -208,6 +209,9 @@ export function createContentState(
     showToast,
     suppressObservedSubmissions(durationMs: number, now = Date.now()) {
       suppressSubmitRuntime(submitRuntime, durationMs, now);
+    },
+    finishDeliverySuppression(graceMs: number, now = Date.now()) {
+      finishSubmitRuntimeSuppression(submitRuntime, graceMs, now);
     },
   };
 }

@@ -7,6 +7,10 @@ export function classifyDeliveryIssue(result: ProviderDeliveryResult): Workspace
     return null;
   }
 
+  if (result.issueCode) {
+    return result.issueCode;
+  }
+
   const normalizedReason = (result.reason ?? '').toLowerCase();
 
   if (normalizedReason.includes('attachment count not supported')) {
@@ -23,6 +27,10 @@ export function classifyDeliveryIssue(result: ProviderDeliveryResult): Workspace
 
   if (normalizedReason.includes('login required')) {
     return 'needs-login';
+  }
+
+  if (normalizedReason.includes('private chat') || normalizedReason.includes('private-mode')) {
+    return 'private-mode';
   }
 
   if (normalizedReason.includes('error page') || normalizedReason.includes('pagestate=error')) {

@@ -4,10 +4,12 @@ import {
   DEFAULT_ENABLED_PROVIDER_LIST,
   DEFAULT_POPUP_PROVIDER_ORDER,
   DEFAULT_SHORTCUTS,
+  STORAGE_KEYS,
   normalizePopupProviderOrder,
   resolveShortcutConfig,
 } from '../../../runtime/protocol';
 import type {
+  BackgroundRequestMessage,
   Provider,
   ShortcutBinding,
   ShortcutConfig,
@@ -16,7 +18,13 @@ import type {
 } from '../../../runtime/protocol';
 import { requestStatus } from '../popup-runtime';
 
-const POPUP_STATUS_POLL_MS = 3_000;
+const POPUP_STATUS_FALLBACK_POLL_MS = 15_000;
+const POPUP_STATUS_LEGACY_POLL_MS = 3_000;
+const RELEVANT_STORAGE_KEYS = new Set<string>([
+  STORAGE_KEYS.local,
+  STORAGE_KEYS.session,
+  STORAGE_KEYS.debugLogs,
+]);
 
 export function usePopupStatus() {
   const [status, setStatus] = useState<StatusResponseMessage | null>(null);
@@ -82,20 +90,46 @@ export function usePopupStatus() {
       }
     };
 
-    const intervalId = window.setInterval(() => {
-      void refreshIfVisible();
-    }, POPUP_STATUS_POLL_MS);
+    const handleStorageChange = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      areaName: string,
+    ) => {
+      if (areaName !== 'local' && areaName !== 'session') {
+        return;
+      }
+
+      if (Object.keys(changes).some((key) => RELEVANT_STORAGE_KEYS.has(key))) {
+        void refreshIfVisible();
+      }
+    };
+
+    const storageOnChanged =
+      typeof chrome !== 'undefined' ? chrome.storage?.onChanged : undefined;
+    const hasStorageEvents = Boolean(storageOnChanged?.addListener);
+    if (hasStorageEvents) {
+      storageOnChanged?.addListener(handleStorageChange);
+    }
+
+    const intervalId = window.setInterval(
+      () => {
+        void refreshIfVisible();
+      },
+      hasStorageEvents ? POPUP_STATUS_FALLBACK_POLL_MS : POPUP_STATUS_LEGACY_POLL_MS,
+    );
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
+      if (hasStorageEvents) {
+        storageOnChanged?.removeListener(handleStorageChange);
+      }
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [refresh, refreshIfVisible]);
 
   const sendRuntimeMessage = useCallback(
-    async (message: Record<string, unknown>, options: { silentRefresh?: boolean } = {}) => {
+    async (message: BackgroundRequestMessage, options: { silentRefresh?: boolean } = {}) => {
       await chrome.runtime.sendMessage(message);
       await refresh(options.silentRefresh ? { silent: true } : undefined);
     },

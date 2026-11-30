@@ -35,7 +35,7 @@ function createStorageArea() {
       async remove(key: string) {
         state.delete(key);
       },
-    } as any,
+    } as unknown as chrome.storage.StorageArea,
   };
 }
 
@@ -115,9 +115,10 @@ describe('storage update queues', () => {
     ]);
   });
 
-  it('serializes local state updates so debug logs are not lost under concurrent writes', async () => {
+  it('stores debug logs independently so concurrent local state updates do not clobber them', async () => {
     const storage = await import('./storage');
-    const deferred = createDeferred<LocalState>();
+    const { STORAGE_KEYS } = await import('./protocol');
+    const deferred = createDeferred<void>();
 
     await storage.setLocalState({
       ...storage.DEFAULT_LOCAL_STATE,
@@ -126,14 +127,22 @@ describe('storage update queues', () => {
     });
 
     const first = storage.updateLocalState(async (state) => {
-      const next = await deferred.promise;
+      await deferred.promise;
       return {
         ...state,
-        debugLogs: [...state.debugLogs, ...next.debugLogs],
+        globalSyncEnabled: false,
       };
     });
 
     const second = storage.appendDebugLog({
+      id: 'log-1',
+      timestamp: 1,
+      level: 'info',
+      scope: 'background',
+      message: 'first',
+    });
+
+    const third = storage.appendDebugLog({
       id: 'log-2',
       timestamp: 2,
       level: 'info',
@@ -141,25 +150,41 @@ describe('storage update queues', () => {
       message: 'second',
     });
 
-    deferred.resolve({
-      ...storage.DEFAULT_LOCAL_STATE,
-      debugLoggingEnabled: true,
-      showDiagnostics: false,
-      debugLogs: [
-        {
-          id: 'log-1',
-          timestamp: 1,
-          level: 'info',
-          scope: 'background',
-          message: 'first',
-        } satisfies DebugLogEntry,
-      ],
-    });
-
-    await Promise.all([first, second]);
+    deferred.resolve();
+    await Promise.all([first, second, third]);
 
     const finalState = await storage.getLocalState();
-    expect(finalState.debugLogs.map((log) => log.id)).toEqual(['log-1', 'log-2']);
+    const finalLogs = await storage.getDebugLogs();
+    expect(finalState.globalSyncEnabled).toBe(false);
+    expect(finalState.debugLogs).toEqual([]);
+    expect(finalLogs.map((log) => log.id)).toEqual(['log-1', 'log-2']);
+    const rawLogs = await chrome.storage.local.get(STORAGE_KEYS.debugLogs);
+    expect(Array.isArray(rawLogs[STORAGE_KEYS.debugLogs])).toBe(true);
+  });
+
+  it('migrates legacy debug logs stored inside local state into the dedicated key', async () => {
+    const storage = await import('./storage');
+    const { STORAGE_KEYS } = await import('./protocol');
+    const legacyLog: DebugLogEntry = {
+      id: 'legacy-1',
+      timestamp: 10,
+      level: 'info',
+      scope: 'background',
+      message: 'from older version',
+    };
+
+    await chrome.storage.local.set({
+      [STORAGE_KEYS.local]: {
+        ...storage.DEFAULT_LOCAL_STATE,
+        debugLogs: [legacyLog],
+      },
+    });
+
+    const normalizedState = await storage.getLocalState();
+    const migratedLogs = await storage.getDebugLogs();
+
+    expect(normalizedState.debugLogs).toEqual([]);
+    expect(migratedLogs.map((log) => log.id)).toEqual(['legacy-1']);
   });
 
   it('bounds stored debug logs by entry count and serialized size', async () => {
@@ -187,15 +212,11 @@ describe('storage update queues', () => {
       });
     }
 
-    const finalState = await storage.getLocalState();
-    expect(finalState.debugLogs.length).toBeLessThanOrEqual(DEBUG_LOG_MAX_ENTRIES);
-    expect(getDebugLogsByteLength(finalState.debugLogs)).toBeLessThanOrEqual(DEBUG_LOG_MAX_BYTES);
-    expect(finalState.debugLogs.at(-1)?.id).toBe(`log-${DEBUG_LOG_MAX_ENTRIES + 49}`);
-    expect(finalState.debugLogs.at(-1)?.detail).toContain('...[truncated ');
-    // Stress test: 550 appends each re-measure the serialized byte budget over a
-    // ~500-entry / ~4MB array, so this is inherently a few seconds. The default 5s
-    // timeout is too tight under parallel/CI load; debug logging is a dev-only
-    // opt-in path so this cost never hits normal use.
+    const finalLogs = await storage.getDebugLogs();
+    expect(finalLogs.length).toBeLessThanOrEqual(DEBUG_LOG_MAX_ENTRIES);
+    expect(getDebugLogsByteLength(finalLogs)).toBeLessThanOrEqual(DEBUG_LOG_MAX_BYTES);
+    expect(finalLogs.at(-1)?.id).toBe(`log-${DEBUG_LOG_MAX_ENTRIES + 49}`);
+    expect(finalLogs.at(-1)?.detail).toContain('...[truncated ');
   }, 20_000);
 
   it('serializes session state updates so concurrent claimed-tab writes are merged', async () => {

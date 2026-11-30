@@ -79,6 +79,11 @@ export async function sendRuntimeMessage<T = unknown>(
   }
 }
 
+type NavigationApiLike = {
+  addEventListener: (type: 'currententrychange', listener: () => void) => void;
+  removeEventListener: (type: 'currententrychange', listener: () => void) => void;
+};
+
 export function observeUrlChanges(onChange: () => void): () => void {
   let currentUrl = window.location.href;
 
@@ -89,29 +94,26 @@ export function observeUrlChanges(onChange: () => void): () => void {
     }
   };
 
-  const originalPushState = history.pushState;
-  const originalReplaceState = history.replaceState;
+  const navigationApi = (window as Window & { navigation?: NavigationApiLike }).navigation;
+  const hasNavigationApi =
+    typeof navigationApi?.addEventListener === 'function' &&
+    typeof navigationApi?.removeEventListener === 'function';
 
-  history.pushState = function pushState(...args) {
-    const result = originalPushState.apply(this, args);
-    check();
-    return result;
-  };
+  if (hasNavigationApi) {
+    navigationApi.addEventListener('currententrychange', check);
+  }
 
-  history.replaceState = function replaceState(...args) {
-    const result = originalReplaceState.apply(this, args);
-    check();
-    return result;
-  };
-
-  const intervalId = window.setInterval(check, 1_000);
+  const intervalId = hasNavigationApi ? null : window.setInterval(check, 1_000);
   window.addEventListener('popstate', check);
   window.addEventListener('hashchange', check);
 
   return () => {
-    history.pushState = originalPushState;
-    history.replaceState = originalReplaceState;
-    window.clearInterval(intervalId);
+    if (hasNavigationApi) {
+      navigationApi.removeEventListener('currententrychange', check);
+    }
+    if (intervalId !== null) {
+      window.clearInterval(intervalId);
+    }
     window.removeEventListener('popstate', check);
     window.removeEventListener('hashchange', check);
   };

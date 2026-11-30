@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from 'react';
+import { act, useLayoutEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
 export async function flushMicrotasks() {
@@ -15,13 +15,20 @@ export function renderHookHarness<T>(useValue: () => T) {
   const root: Root = createRoot(container);
   let currentValue!: T;
 
-  function Harness() {
-    currentValue = useValue();
+  function Harness({ onValue }: { onValue: (value: T) => void }) {
+    const value = useValue();
+    useLayoutEffect(() => {
+      onValue(value);
+    });
     return null;
   }
 
+  const updateCurrent = (value: T) => {
+    currentValue = value;
+  };
+
   act(() => {
-    root.render(<Harness />);
+    root.render(<Harness onValue={updateCurrent} />);
   });
 
   return {
@@ -30,7 +37,7 @@ export function renderHookHarness<T>(useValue: () => T) {
     },
     async rerender() {
       await act(async () => {
-        root.render(<Harness />);
+        root.render(<Harness onValue={updateCurrent} />);
       });
     },
     unmount() {

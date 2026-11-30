@@ -3,11 +3,14 @@ import {
   ATTACHMENT_CHUNK_BYTES,
   ASK_EM_FILE_INPUT_DELIVERY,
   ASK_EM_FILE_INPUT_TOKEN_ATTRIBUTE,
+  ASK_EM_TRANSIENT_FILE_INPUT_CANCEL,
   ASK_EM_TRANSIENT_FILE_INPUT_DELIVERY,
+  TRANSIENT_FILE_INPUT_DELIVERY_TIMEOUT_MS,
   type AttachmentReadChunkResponse,
   type AttachmentRef,
   type AskEmFileInputDeliveryMessage,
   type AskEmSerializedFile,
+  type AskEmTransientFileInputCancelMessage,
   type AskEmTransientFileInputDeliveryMessage,
   isAskEmFileInputDeliveryResultMessage,
   isAskEmTransientFileInputDeliveryResultMessage,
@@ -15,7 +18,6 @@ import {
 import { base64ToArrayBuffer } from '../runtime/base64-chunk';
 
 const FILE_INPUT_DELIVERY_TIMEOUT_MS = 2_000;
-const TRANSIENT_FILE_INPUT_DELIVERY_TIMEOUT_MS = 6_000;
 
 function createDeliveryRequestId(): string {
   return (
@@ -85,10 +87,19 @@ function waitForFileInputDeliveryResult(requestId: string): Promise<void> {
   });
 }
 
+function cancelTransientFileInputDelivery(requestId: string): void {
+  window.postMessage({
+    source: ASK_EM_BRIDGE_SOURCE,
+    type: ASK_EM_TRANSIENT_FILE_INPUT_CANCEL,
+    requestId,
+  } satisfies AskEmTransientFileInputCancelMessage, getPostMessageTargetOrigin());
+}
+
 function waitForTransientFileInputDeliveryResult(requestId: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const timeout = window.setTimeout(() => {
       cleanup();
+      cancelTransientFileInputDelivery(requestId);
       reject(new Error('upload bridge unavailable'));
     }, TRANSIENT_FILE_INPUT_DELIVERY_TIMEOUT_MS);
 
@@ -224,6 +235,7 @@ export async function setNextTransientFileInputFiles(
   try {
     await triggerInputClick();
   } catch (error) {
+    cancelTransientFileInputDelivery(requestId);
     void result?.catch(() => undefined);
     throw error;
   }

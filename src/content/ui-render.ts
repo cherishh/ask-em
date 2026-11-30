@@ -1,5 +1,5 @@
 import type { Provider, ShortcutBinding, WorkspaceContextResponseMessage, WorkspaceSummary } from '../runtime/protocol';
-import type { ContentTooltipSpec } from './tooltip';
+import { escapeHtml, type ContentTooltipSpec } from './tooltip';
 import { getWorkspaceProviderPresentation } from '../utils/workspace-provider-display';
 
 function isApplePlatform(): boolean {
@@ -23,7 +23,7 @@ export function renderShortcutKeysHtml(keys: string[]): string {
         .map(
           (key, index) => `
             ${index > 0 ? '<span class="ask-em-panel-shortcut-plus">+</span>' : ''}
-            <kbd>${key}</kbd>
+            <kbd>${escapeHtml(key)}</kbd>
           `,
         )
         .join('')}
@@ -34,7 +34,7 @@ export function renderShortcutKeysHtml(keys: string[]): string {
 export function renderTooltipShortcutHtml(label: string, keys: string[]): string {
   return `
     <div class="ask-em-panel-shortcut is-standalone">
-      <span class="ask-em-panel-shortcut-label">${label}</span>
+      <span class="ask-em-panel-shortcut-label">${escapeHtml(label)}</span>
       ${renderShortcutKeysHtml(keys)}
     </div>
   `;
@@ -43,8 +43,8 @@ export function renderTooltipShortcutHtml(label: string, keys: string[]): string
 export function renderPillCopyHtml(label = 'ready', syncLabel = 'next prompt stays here') {
   return `
     <span class="ask-em-pill-copy">
-      <span class="ask-em-pill-label">${label}</span>
-      <span class="ask-em-pill-sync">${syncLabel}</span>
+      <span class="ask-em-pill-label">${escapeHtml(label)}</span>
+      <span class="ask-em-pill-sync">${escapeHtml(syncLabel)}</span>
     </span>
   `;
 }
@@ -119,7 +119,7 @@ export function renderWorkspacePanelHtml(input: {
     <div class="ask-em-panel-top">
       <div>
         <p class="ask-em-panel-kicker">Current Set</p>
-        <h3 class="ask-em-panel-title">${getWorkspaceTitle(workspaceSummary)}</h3>
+        <h3 class="ask-em-panel-title">${escapeHtml(getWorkspaceTitle(workspaceSummary))}</h3>
       </div>
       <div class="ask-em-panel-top-actions">
         ${badgeHtml}
@@ -156,11 +156,11 @@ export function renderWorkspacePanelHtml(input: {
                 <div class="ask-em-panel-row-top">
                   <span class="ask-em-panel-status-dot" data-state="${presentation.dotState}"></span>
                   <span class="ask-em-panel-provider">
-                    ${provider}
+                    ${escapeHtml(provider)}
                     ${isCurrent ? '<span class="ask-em-panel-current">this tab</span>' : ''}
                   </span>
                 </div>
-                <p class="ask-em-panel-meta">${presentation.detail.toLowerCase()}</p>
+                <p class="ask-em-panel-meta">${escapeHtml(presentation.detail.toLowerCase())}</p>
               </div>
               <button
                 type="button"

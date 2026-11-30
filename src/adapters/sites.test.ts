@@ -2,21 +2,26 @@ import { describe, expect, it } from 'vitest';
 import { getSiteInfo, getSiteInfoByProvider } from './sites';
 
 describe('chatgpt site info', () => {
-  it('keeps provisional WEB sessions on the new-chat surface', () => {
+  it('keeps provisional local-chatgpt sessions on the new-chat surface', () => {
     const site = getSiteInfoByProvider('chatgpt');
-    const provisionalUrl = 'https://chatgpt.com/c/WEB:3ab326f6-2910-4b5c-9aaf-c92e5378dcc4';
+    const encodedProvisionalUrl =
+      'https://chatgpt.com/c/local-chatgpt%3A5537eba2-5408-44e2-bbe0-350a293462be';
+    const rawProvisionalUrl =
+      'https://chatgpt.com/c/local-chatgpt:5537eba2-5408-44e2-bbe0-350a293462be';
 
     expect(site.isBlankChatUrl('https://chatgpt.com/')).toBe(true);
-    expect(site.isBlankChatUrl(provisionalUrl)).toBe(true);
-    expect(site.extractSessionId(provisionalUrl)).toBeNull();
+    expect(site.isBlankChatUrl(encodedProvisionalUrl)).toBe(true);
+    expect(site.extractSessionId(encodedProvisionalUrl)).toBeNull();
+    expect(site.isBlankChatUrl(rawProvisionalUrl)).toBe(true);
+    expect(site.extractSessionId(rawProvisionalUrl)).toBeNull();
   });
 
-  it('extracts the canonical session after ChatGPT replaces a WEB session', () => {
+  it('extracts the canonical session after ChatGPT replaces a provisional session', () => {
     const site = getSiteInfoByProvider('chatgpt');
-    const canonicalUrl = 'https://chatgpt.com/c/6a60a013-01c0-83ea-9467-12ba48807020';
+    const canonicalUrl = 'https://chatgpt.com/c/6b0ba318-64d4-83ea-a4fc-dc58ec98cbd5';
 
     expect(site.isBlankChatUrl(canonicalUrl)).toBe(false);
-    expect(site.extractSessionId(canonicalUrl)).toBe('6a60a013-01c0-83ea-9467-12ba48807020');
+    expect(site.extractSessionId(canonicalUrl)).toBe('6b0ba318-64d4-83ea-a4fc-dc58ec98cbd5');
     expect(getSiteInfo(canonicalUrl)?.name).toBe('chatgpt');
   });
 });

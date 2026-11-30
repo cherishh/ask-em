@@ -5,7 +5,6 @@ const MORE_PROVIDER_REQUEST_OPTIONS = [
   'Meta AI',
   'Mistral',
   'Qwen',
-  'Kimi',
   'Doubao',
   'Poe',
 ] as const;

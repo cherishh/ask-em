@@ -30,6 +30,16 @@ describe('content submit memory helpers', () => {
     expect(shouldSuppressProgrammaticSubmit(state, 'hello', 120_101)).toBe(false);
   });
 
+  it('ignores empty content so attachment-only deliveries do not poison blank prompts', () => {
+    const state = {
+      recentProgrammaticSubmits: new Map<string, number>(),
+    };
+
+    rememberProgrammaticSubmit(state, '   ', 100);
+
+    expect(shouldSuppressProgrammaticSubmit(state, '', 101)).toBe(false);
+  });
+
   it('skips duplicate submit fingerprints inside the dedupe window', () => {
     const state = {
       lastFingerprint: '',

@@ -3,10 +3,9 @@ import {
   bindWorkspaceMember,
   createPendingWorkspace,
   getDefaultFanOutEnabledProviderList,
-  getWorkspacesOrdered,
   type WorkspaceLookupResult,
 } from '../runtime/workspace';
-import { setLocalState, upsertClaimedTab } from '../runtime/storage';
+import { updateLocalState, upsertClaimedTab } from '../runtime/storage';
 import { logDebug } from './debug';
 import { reconcileClaimedTabContext } from './presence-reconciliation';
 import { refreshPendingState } from './state';
@@ -59,8 +58,32 @@ export async function prepareSubmitWorkspaceContext({
   let workspaceLookup = reconciled.workspaceLookup;
 
   if (!workspaceLookup && canCreateWorkspace(localState, message)) {
-    const enabledProviders = getDefaultFanOutEnabledProviderList(localState, message.provider);
-    if (enabledProviders.length === 0) {
+    const label = message.content.trim().slice(0, 80) || undefined;
+    const newWorkspaceId = crypto.randomUUID();
+    let createdEnabledProviders: ReturnType<typeof getDefaultFanOutEnabledProviderList> = [];
+
+    localState = await updateLocalState((currentState) => {
+      if (!canCreateWorkspace(currentState, message)) {
+        return currentState;
+      }
+
+      const enabledProviders = getDefaultFanOutEnabledProviderList(currentState, message.provider);
+      if (enabledProviders.length === 0) {
+        return currentState;
+      }
+
+      createdEnabledProviders = enabledProviders;
+      return createPendingWorkspace(currentState, {
+        workspaceId: newWorkspaceId,
+        sourceProvider: message.provider,
+        sourceUrl: message.currentUrl,
+        enabledProviders,
+        label,
+      });
+    });
+
+    const workspace = localState.workspaces[newWorkspaceId];
+    if (!workspace) {
       return {
         localState,
         sessionState: reconciled.sessionState,
@@ -69,25 +92,15 @@ export async function prepareSubmitWorkspaceContext({
       };
     }
 
-    const label = message.content.trim().slice(0, 80) || undefined;
-    localState = createPendingWorkspace(localState, {
-      sourceProvider: message.provider,
-      sourceUrl: message.currentUrl,
-      enabledProviders,
-      label,
-    });
-
-    const workspace = getWorkspacesOrdered(localState)[0];
-    workspaceLookup = workspace ? { workspaceId: workspace.id, workspace } : null;
-    createdWorkspace = Boolean(workspaceLookup);
-    await setLocalState(localState);
+    workspaceLookup = { workspaceId: workspace.id, workspace };
+    createdWorkspace = true;
     await logDebug({
       level: 'info',
       scope: 'background',
       provider: message.provider,
-      workspaceId: workspaceLookup?.workspaceId,
+      workspaceId: workspaceLookup.workspaceId,
       message: 'Created workspace from new-chat submit',
-      detail: enabledProviders.join(', '),
+      detail: createdEnabledProviders.join(', '),
     });
   }
 
@@ -115,15 +128,20 @@ export async function persistSourceSubmitContext({
   let nextLocalState = localState;
 
   if (message.sessionId) {
-    nextLocalState = bindWorkspaceMember(nextLocalState, {
-      workspaceId: workspaceLookup.workspaceId,
-      member: {
-        provider: message.provider,
-        sessionId: message.sessionId,
-        url: message.currentUrl,
-      },
+    nextLocalState = await updateLocalState((currentState) => {
+      if (!currentState.workspaces[workspaceLookup.workspaceId]) {
+        return currentState;
+      }
+
+      return bindWorkspaceMember(currentState, {
+        workspaceId: workspaceLookup.workspaceId,
+        member: {
+          provider: message.provider,
+          sessionId: message.sessionId,
+          url: message.currentUrl,
+        },
+      });
     });
-    await setLocalState(nextLocalState);
   }
 
   if (tabId) {

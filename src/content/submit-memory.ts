@@ -13,8 +13,13 @@ export function rememberProgrammaticSubmit(
   content: string,
   now = Date.now(),
 ) {
+  const fingerprint = getSubmitContentFingerprint(content);
+  if (!fingerprint) {
+    return;
+  }
+
   state.recentProgrammaticSubmits.set(
-    getSubmitContentFingerprint(content),
+    fingerprint,
     now + PROGRAMMATIC_SUBMIT_SUPPRESS_MS,
   );
 }

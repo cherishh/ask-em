@@ -2,6 +2,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSubmitController } from './submit-controller';
+import type { ContentStateController } from './state';
 import type { ProviderAdapter } from '../adapters/types';
 import {
   ATTACHMENT_MAX_FILE_BYTES,
@@ -102,7 +103,7 @@ describe('submit controller attachment staging', () => {
     const onConsumed = vi.fn();
     const file = new File(['abc'], 'sample.pdf', { type: 'application/pdf' });
     const arrayBufferSpy = vi.spyOn(file, 'arrayBuffer');
-    const controller = createSubmitController(createAdapter(), state as any, {
+    const controller = createSubmitController(createAdapter(), state as unknown as ContentStateController, {
       reportPresence: vi.fn(),
       logDebug: vi.fn(),
     });
@@ -191,7 +192,7 @@ describe('submit controller attachment staging', () => {
     });
 
     const state = createState();
-    const controller = createSubmitController(createAdapter(), state as any, {
+    const controller = createSubmitController(createAdapter(), state as unknown as ContentStateController, {
       reportPresence: vi.fn(),
       logDebug: vi.fn(),
     });
@@ -225,7 +226,7 @@ describe('submit controller attachment staging', () => {
   });
 
   itKimiPromptOnly('drops Kimi source attachments, shows a toast, and fans out the prompt', async () => {
-    const sendMessage = vi.fn(async () => ({ ok: true }));
+    const sendMessage = vi.fn<(message: unknown) => Promise<Record<string, unknown>>>(async () => ({ ok: true }));
     vi.stubGlobal('chrome', {
       runtime: {
         sendMessage,
@@ -354,7 +355,7 @@ describe('submit controller attachment staging', () => {
     });
 
     const state = createState();
-    const controller = createSubmitController(createAdapter(), state as any, {
+    const controller = createSubmitController(createAdapter(), state as unknown as ContentStateController, {
       reportPresence: vi.fn(),
       logDebug: vi.fn(),
     });
@@ -391,7 +392,7 @@ describe('submit controller attachment staging', () => {
 
     const state = createState();
     state.shouldSkipDuplicateSubmit.mockReturnValue(true);
-    const controller = createSubmitController(createAdapter(), state as any, {
+    const controller = createSubmitController(createAdapter(), state as unknown as ContentStateController, {
       reportPresence: vi.fn(),
       logDebug: vi.fn(),
     });
@@ -428,7 +429,7 @@ describe('submit controller attachment staging', () => {
     });
 
     const state = createState();
-    const controller = createSubmitController(createAdapter(), state as any, {
+    const controller = createSubmitController(createAdapter(), state as unknown as ContentStateController, {
       reportPresence: vi.fn(),
       logDebug: vi.fn(),
     });
@@ -459,7 +460,7 @@ describe('submit controller attachment staging', () => {
   });
 
   it('shows a toast when ambiguous source attachments are skipped before staging', async () => {
-    const sendMessage = vi.fn(async (_message: unknown) => ({ ok: true }));
+    const sendMessage = vi.fn<(message: unknown) => Promise<Record<string, unknown>>>(async () => ({ ok: true }));
     vi.stubGlobal('chrome', {
       runtime: {
         sendMessage,
@@ -467,7 +468,7 @@ describe('submit controller attachment staging', () => {
     });
 
     const state = createState();
-    const controller = createSubmitController(createAdapter(), state as any, {
+    const controller = createSubmitController(createAdapter(), state as unknown as ContentStateController, {
       reportPresence: vi.fn(),
       logDebug: vi.fn(),
     });
@@ -497,7 +498,7 @@ describe('submit controller attachment staging', () => {
   });
 
   it('does not show attachment skipped toast when current provider sync is disabled', async () => {
-    const sendMessage = vi.fn(async (_message: unknown) => ({
+    const sendMessage = vi.fn<(message: unknown) => Promise<Record<string, unknown>>>(async () => ({
       ok: true,
       synced: false,
       workspaceId: 'w1',
@@ -527,7 +528,7 @@ describe('submit controller attachment staging', () => {
         previousProviderTab: { key: ',', meta: false, ctrl: true, shift: true, alt: false },
       },
     });
-    const controller = createSubmitController(createAdapter(), state as any, {
+    const controller = createSubmitController(createAdapter(), state as unknown as ContentStateController, {
       reportPresence: vi.fn(),
       logDebug: vi.fn(),
     });
@@ -553,7 +554,7 @@ describe('submit controller attachment staging', () => {
   });
 
   it('does not stage attachments when current provider sync is disabled', async () => {
-    const sendMessage = vi.fn(async (_message: unknown) => ({
+    const sendMessage = vi.fn<(message: unknown) => Promise<Record<string, unknown>>>(async () => ({
       ok: true,
       synced: false,
       workspaceId: 'w1',
@@ -583,7 +584,7 @@ describe('submit controller attachment staging', () => {
         previousProviderTab: { key: ',', meta: false, ctrl: true, shift: true, alt: false },
       },
     });
-    const controller = createSubmitController(createAdapter(), state as any, {
+    const controller = createSubmitController(createAdapter(), state as unknown as ContentStateController, {
       reportPresence: vi.fn(),
       logDebug: vi.fn(),
     });
@@ -614,7 +615,7 @@ describe('submit controller attachment staging', () => {
   });
 
   it('rejects oversized attachments before reading file bytes', async () => {
-    const sendMessage = vi.fn(async (_message: unknown) => ({ ok: true }));
+    const sendMessage = vi.fn<(message: unknown) => Promise<Record<string, unknown>>>(async () => ({ ok: true }));
     vi.stubGlobal('chrome', {
       runtime: {
         sendMessage,
@@ -624,7 +625,7 @@ describe('submit controller attachment staging', () => {
     const file = new File(['abc'], 'huge.bin', { type: 'application/octet-stream' });
     const arrayBufferSpy = vi.spyOn(file, 'arrayBuffer');
     const state = createState();
-    const controller = createSubmitController(createAdapter(), state as any, {
+    const controller = createSubmitController(createAdapter(), state as unknown as ContentStateController, {
       reportPresence: vi.fn(),
       logDebug: vi.fn(),
     });

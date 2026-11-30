@@ -1,4 +1,5 @@
 import {
+  ALL_PROVIDERS,
   createDefaultEnabledProviders,
   DEFAULT_POPUP_PROVIDER_ORDER,
   DEFAULT_SHOW_DIAGNOSTICS,
@@ -15,25 +16,33 @@ import { toClaimedTabKey } from './protocol';
 import { appendDebugLogForStorage, trimDebugLogsForStorage } from './debug-log-retention';
 import { rebuildWorkspaceIndex } from './workspace';
 
-export const DEFAULT_LOCAL_STATE: LocalState = {
-  globalSyncEnabled: true,
-  autoSyncNewChatsEnabled: true,
-  pauseAfterFirstFanOutEnabled: false,
-  debugLoggingEnabled: true,
-  showDiagnostics: DEFAULT_SHOW_DIAGNOSTICS,
-  closeTabsOnDeleteSet: false,
-  defaultEnabledProviders: createDefaultEnabledProviders(),
-  defaultFanOutProviders: null,
-  popupProviderOrder: [...DEFAULT_POPUP_PROVIDER_ORDER],
-  shortcuts: DEFAULT_SHORTCUTS,
-  workspaces: {},
-  workspaceIndex: {},
-  debugLogs: [],
-};
+export function createDefaultLocalState(): LocalState {
+  return {
+    globalSyncEnabled: true,
+    autoSyncNewChatsEnabled: true,
+    pauseAfterFirstFanOutEnabled: false,
+    debugLoggingEnabled: true,
+    showDiagnostics: DEFAULT_SHOW_DIAGNOSTICS,
+    closeTabsOnDeleteSet: false,
+    defaultEnabledProviders: createDefaultEnabledProviders(),
+    defaultFanOutProviders: null,
+    popupProviderOrder: [...DEFAULT_POPUP_PROVIDER_ORDER],
+    shortcuts: { ...DEFAULT_SHORTCUTS },
+    workspaces: {},
+    workspaceIndex: {},
+    debugLogs: [],
+  };
+}
 
-export const DEFAULT_SESSION_STATE: SessionState = {
-  claimedTabs: {},
-};
+export function createDefaultSessionState(): SessionState {
+  return {
+    claimedTabs: {},
+  };
+}
+
+export const DEFAULT_LOCAL_STATE: LocalState = createDefaultLocalState();
+
+export const DEFAULT_SESSION_STATE: SessionState = createDefaultSessionState();
 
 type StorageArea = Pick<
   chrome.storage.StorageArea,
@@ -61,10 +70,11 @@ function createStorageQueue() {
 
 const localStateQueue = createStorageQueue();
 const sessionStateQueue = createStorageQueue();
+const debugLogQueue = createStorageQueue();
 
-async function readState<T>(area: StorageArea, key: string, fallback: T): Promise<T> {
+async function readState<T>(area: StorageArea, key: string, fallback: () => T): Promise<T> {
   const result = await area.get(key);
-  return (result[key] as T | undefined) ?? fallback;
+  return (result[key] as T | undefined) ?? fallback();
 }
 
 async function writeState<T>(area: StorageArea, key: string, value: T): Promise<T> {
@@ -119,10 +129,21 @@ function normalizeLocalState(state: LocalState): LocalState {
     };
   }
 
-  if (
-    normalized.defaultEnabledProviders.grok === undefined ||
-    normalized.defaultEnabledProviders.kimi === undefined
-  ) {
+  if (normalized.closeTabsOnDeleteSet === undefined) {
+    normalized = {
+      ...normalized,
+      closeTabsOnDeleteSet: false,
+    };
+  }
+
+  if (normalized.shortcuts === undefined) {
+    normalized = {
+      ...normalized,
+      shortcuts: { ...DEFAULT_SHORTCUTS },
+    };
+  }
+
+  if (ALL_PROVIDERS.some((provider) => normalized.defaultEnabledProviders[provider] === undefined)) {
     normalized = {
       ...normalized,
       defaultEnabledProviders: {
@@ -140,11 +161,10 @@ function normalizeLocalState(state: LocalState): LocalState {
     };
   }
 
-  const debugLogs = trimDebugLogsForStorage(normalized.debugLogs ?? []);
-  if (debugLogs !== normalized.debugLogs) {
+  if (!Array.isArray(normalized.debugLogs) || normalized.debugLogs.length > 0) {
     normalized = {
       ...normalized,
-      debugLogs,
+      debugLogs: [],
     };
   }
 
@@ -157,9 +177,29 @@ function normalizeLocalState(state: LocalState): LocalState {
   return normalized;
 }
 
+async function migrateLegacyDebugLogs(legacyLogs: DebugLogEntry[] | undefined): Promise<void> {
+  if (!Array.isArray(legacyLogs) || legacyLogs.length === 0) {
+    return;
+  }
+
+  await debugLogQueue.run(async () => {
+    const existing = await readState<DebugLogEntry[]>(
+      chrome.storage.local,
+      STORAGE_KEYS.debugLogs,
+      () => [],
+    );
+    const merged = trimDebugLogsForStorage([...legacyLogs, ...existing]);
+    await writeState(chrome.storage.local, STORAGE_KEYS.debugLogs, merged);
+  });
+}
+
 export async function getLocalState(): Promise<LocalState> {
   return localStateQueue.run(async () => {
-    const state = await readState(chrome.storage.local, STORAGE_KEYS.local, DEFAULT_LOCAL_STATE);
+    const state = await readState(chrome.storage.local, STORAGE_KEYS.local, createDefaultLocalState);
+    if (Array.isArray(state.debugLogs) && state.debugLogs.length > 0) {
+      await migrateLegacyDebugLogs(state.debugLogs);
+    }
+
     const normalized = normalizeLocalState(state);
 
     if (normalized !== state) {
@@ -171,34 +211,50 @@ export async function getLocalState(): Promise<LocalState> {
 }
 
 export async function setLocalState(state: LocalState): Promise<LocalState> {
-  return localStateQueue.run(async () =>
-    writeState(chrome.storage.local, STORAGE_KEYS.local, normalizeLocalState(state)),
-  );
+  return localStateQueue.run(async () => {
+    if (Array.isArray(state.debugLogs) && state.debugLogs.length > 0) {
+      await migrateLegacyDebugLogs(state.debugLogs);
+    }
+
+    return writeState(chrome.storage.local, STORAGE_KEYS.local, normalizeLocalState(state));
+  });
 }
 
 export async function updateLocalState(
   updater: (state: LocalState) => LocalState | Promise<LocalState>,
 ): Promise<LocalState> {
   return localStateQueue.run(async () => {
-    const current = await readState(chrome.storage.local, STORAGE_KEYS.local, DEFAULT_LOCAL_STATE);
-    const normalizedCurrent = normalizeLocalState(current);
-
-    if (normalizedCurrent !== current) {
-      await writeState(chrome.storage.local, STORAGE_KEYS.local, normalizedCurrent);
+    const current = await readState(chrome.storage.local, STORAGE_KEYS.local, createDefaultLocalState);
+    if (Array.isArray(current.debugLogs) && current.debugLogs.length > 0) {
+      await migrateLegacyDebugLogs(current.debugLogs);
     }
 
+    const normalizedCurrent = normalizeLocalState(current);
     const next = await updater(normalizedCurrent);
-    return writeState(chrome.storage.local, STORAGE_KEYS.local, normalizeLocalState(next));
+
+    if (Array.isArray(next.debugLogs) && next.debugLogs.length > 0) {
+      await migrateLegacyDebugLogs(next.debugLogs);
+    }
+
+    const normalizedNext = normalizeLocalState(next);
+
+    if (normalizedNext === current) {
+      return normalizedNext;
+    }
+
+    return writeState(chrome.storage.local, STORAGE_KEYS.local, normalizedNext);
   });
 }
 
 export async function clearLocalState(): Promise<void> {
-  await chrome.storage.local.remove(STORAGE_KEYS.local);
+  await localStateQueue.run(async () => {
+    await chrome.storage.local.remove(STORAGE_KEYS.local);
+  });
 }
 
 export async function getSessionState(): Promise<SessionState> {
   return sessionStateQueue.run(async () =>
-    readState(chrome.storage.session, STORAGE_KEYS.session, DEFAULT_SESSION_STATE),
+    readState(chrome.storage.session, STORAGE_KEYS.session, createDefaultSessionState),
   );
 }
 
@@ -212,45 +268,77 @@ export async function updateSessionState(
   updater: (state: SessionState) => SessionState | Promise<SessionState>,
 ): Promise<SessionState> {
   return sessionStateQueue.run(async () => {
-    const current = await readState(chrome.storage.session, STORAGE_KEYS.session, DEFAULT_SESSION_STATE);
+    const current = await readState(chrome.storage.session, STORAGE_KEYS.session, createDefaultSessionState);
     const next = await updater(current);
+    if (next === current) {
+      return next;
+    }
+
     return writeState(chrome.storage.session, STORAGE_KEYS.session, next);
   });
 }
 
 export async function clearSessionState(): Promise<void> {
-  await chrome.storage.session.remove(STORAGE_KEYS.session);
-}
-
-export async function appendDebugLog(entry: Omit<DebugLogEntry, 'id' | 'timestamp'> & Partial<Pick<DebugLogEntry, 'id' | 'timestamp'>>): Promise<LocalState> {
-  return updateLocalState((state) => {
-    if (!state.debugLoggingEnabled) {
-      return state;
-    }
-
-    const debugLog: DebugLogEntry = {
-      id: entry.id ?? crypto.randomUUID(),
-      timestamp: entry.timestamp ?? Date.now(),
-      level: entry.level,
-      scope: entry.scope,
-      provider: entry.provider,
-      workspaceId: entry.workspaceId,
-      message: entry.message,
-      detail: entry.detail,
-    };
-
-    return {
-      ...state,
-      debugLogs: appendDebugLogForStorage(state.debugLogs, debugLog),
-    };
+  await sessionStateQueue.run(async () => {
+    await chrome.storage.session.remove(STORAGE_KEYS.session);
   });
 }
 
-export async function clearDebugLogs(): Promise<LocalState> {
-  return updateLocalState((state) => ({
-    ...state,
-    debugLogs: [],
-  }));
+export async function getDebugLogs(): Promise<DebugLogEntry[]> {
+  return debugLogQueue.run(async () => {
+    const result = await chrome.storage.local.get(STORAGE_KEYS.debugLogs);
+    const stored = result[STORAGE_KEYS.debugLogs] as DebugLogEntry[] | undefined;
+
+    if (Array.isArray(stored)) {
+      return stored;
+    }
+
+    const localResult = await chrome.storage.local.get(STORAGE_KEYS.local);
+    const legacy = localResult[STORAGE_KEYS.local] as Partial<LocalState> | undefined;
+    if (Array.isArray(legacy?.debugLogs) && legacy.debugLogs.length > 0) {
+      const migrated = trimDebugLogsForStorage(legacy.debugLogs);
+      await writeState(chrome.storage.local, STORAGE_KEYS.debugLogs, migrated);
+      return migrated;
+    }
+
+    return [];
+  });
+}
+
+export async function appendDebugLog(
+  entry: Omit<DebugLogEntry, 'id' | 'timestamp'> & Partial<Pick<DebugLogEntry, 'id' | 'timestamp'>>,
+): Promise<DebugLogEntry[]> {
+  const localState = await getLocalState();
+  if (!localState.debugLoggingEnabled) {
+    return getDebugLogs();
+  }
+
+  const debugLog: DebugLogEntry = {
+    id: entry.id ?? crypto.randomUUID(),
+    timestamp: entry.timestamp ?? Date.now(),
+    level: entry.level,
+    scope: entry.scope,
+    provider: entry.provider,
+    workspaceId: entry.workspaceId,
+    message: entry.message,
+    detail: entry.detail,
+  };
+
+  return debugLogQueue.run(async () => {
+    const currentLogs = await readState<DebugLogEntry[]>(
+      chrome.storage.local,
+      STORAGE_KEYS.debugLogs,
+      () => [],
+    );
+    const nextLogs = appendDebugLogForStorage(currentLogs, debugLog);
+    return writeState(chrome.storage.local, STORAGE_KEYS.debugLogs, nextLogs);
+  });
+}
+
+export async function clearDebugLogs(): Promise<DebugLogEntry[]> {
+  return debugLogQueue.run(async () =>
+    writeState(chrome.storage.local, STORAGE_KEYS.debugLogs, []),
+  );
 }
 
 export async function upsertClaimedTab(

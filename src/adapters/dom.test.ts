@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { detectLoginRequired, detectObviousErrorPage, findClickableByText, getVisibleButtonTexts } from './dom';
+import {
+  detectLoginRequired,
+  detectObviousErrorPage,
+  findClickableByText,
+  getVisibleButtonTexts,
+  queryVisible,
+} from './dom';
 
 function mockVisibleLayout() {
   return vi
@@ -71,5 +77,15 @@ describe('adapter dom detection', () => {
     `;
 
     expect(detectObviousErrorPage()).toBe(true);
+  });
+
+  it('skips hidden earlier matches in queryVisible and returns the first visible match', () => {
+    document.body.innerHTML = `
+      <div role="textbox" style="display: none" data-testid="hidden-composer"></div>
+      <div role="textbox" data-testid="visible-composer"></div>
+    `;
+
+    const match = queryVisible(['div[role="textbox"]']);
+    expect(match?.getAttribute('data-testid')).toBe('visible-composer');
   });
 });

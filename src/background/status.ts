@@ -5,7 +5,7 @@ import {
   type StatusResponseMessage,
 } from '../runtime/protocol';
 import type { GetWorkspaceContextMessage } from '../runtime/protocol';
-import { getLocalState } from '../runtime/storage';
+import { getDebugLogs, getLocalState } from '../runtime/storage';
 import { getWorkspacesOrdered } from '../runtime/workspace';
 import { refreshPendingState } from './state';
 
@@ -50,7 +50,10 @@ export function canStartNewSet(localState: Awaited<ReturnType<typeof getLocalSta
 }
 
 export async function handleGetStatus(): Promise<StatusResponseMessage> {
-  const { localState, sessionState } = await refreshPendingState();
+  const [{ localState, sessionState }, debugLogs] = await Promise.all([
+    refreshPendingState(),
+    getDebugLogs(),
+  ]);
   const visibleWorkspaces = getWorkspacesOrdered(localState).filter(
     (workspace) => workspace.enabledProviders.length > 0 || Object.keys(workspace.members).length > 0,
   );
@@ -70,7 +73,7 @@ export async function handleGetStatus(): Promise<StatusResponseMessage> {
     popupProviderOrder: normalizePopupProviderOrder(localState.popupProviderOrder),
     shortcuts: localState.shortcuts,
     workspaces,
-    recentLogs: localState.debugLogs.slice(-20).reverse(),
+    recentLogs: debugLogs.slice(-20).reverse(),
   };
 }
 
@@ -87,9 +90,9 @@ export async function handleGetWorkspaceContext(message: GetWorkspaceContextMess
 }
 
 export async function handleGetDebugLogs() {
-  const localState = await getLocalState();
+  const logs = await getDebugLogs();
   return {
     type: 'DEBUG_LOGS_RESPONSE' as const,
-    logs: localState.debugLogs,
+    logs,
   };
 }

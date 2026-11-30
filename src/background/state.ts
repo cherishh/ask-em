@@ -1,18 +1,41 @@
-import { getLocalState, getSessionState, setLocalState, setSessionState } from '../runtime/storage';
+import { toClaimedTabKey, type ClaimedTab } from '../runtime/protocol';
+import { getLocalState, getSessionState, updateLocalState, updateSessionState } from '../runtime/storage';
 import { cleanupPendingWorkspaces } from '../runtime/workspace';
 import { reconcileClaimedTabsWithBrowser } from './tab-runtime';
-import { scheduleGroupGcIfEmpty } from './gc';
+import { reconcilePendingGroupGc, scheduleGroupGcIfEmpty } from './gc';
 import { logDebug } from './debug';
 
 export async function refreshPendingState() {
-  const [localState, rawSessionState] = await Promise.all([getLocalState(), getSessionState()]);
+  await reconcilePendingGroupGc();
+
+  const [initialLocalState, rawSessionState] = await Promise.all([
+    getLocalState(),
+    getSessionState(),
+  ]);
   const reconciliation = await reconcileClaimedTabsWithBrowser(rawSessionState);
-  const cleanupResult = cleanupPendingWorkspaces(localState, reconciliation.sessionState);
+
+  let sessionState = reconciliation.sessionState;
+  const actuallyRemovedClaimedTabs: ClaimedTab[] = [];
 
   if (reconciliation.removedClaimedTabs.length > 0) {
-    await setSessionState(reconciliation.sessionState);
+    sessionState = await updateSessionState((current) => {
+      const nextClaimedTabs = { ...current.claimedTabs };
+      let changed = false;
 
-    for (const claimedTab of reconciliation.removedClaimedTabs) {
+      for (const removed of reconciliation.removedClaimedTabs) {
+        const key = toClaimedTabKey(removed.workspaceId, removed.provider);
+        const existing = nextClaimedTabs[key];
+        if (existing && existing.tabId === removed.tabId) {
+          delete nextClaimedTabs[key];
+          actuallyRemovedClaimedTabs.push(existing);
+          changed = true;
+        }
+      }
+
+      return changed ? { ...current, claimedTabs: nextClaimedTabs } : current;
+    });
+
+    for (const claimedTab of actuallyRemovedClaimedTabs) {
       await logDebug({
         level: 'info',
         scope: 'background',
@@ -24,10 +47,22 @@ export async function refreshPendingState() {
     }
   }
 
-  if (cleanupResult.removedWorkspaceIds.length > 0) {
-    await setLocalState(cleanupResult.localState);
+  let localState = initialLocalState;
+  let removedWorkspaces: ReturnType<typeof cleanupPendingWorkspaces>['removedWorkspaces'] = [];
+  const initialCleanup = cleanupPendingWorkspaces(initialLocalState, sessionState);
 
-    for (const removedWorkspace of cleanupResult.removedWorkspaces) {
+  if (initialCleanup.removedWorkspaceIds.length > 0) {
+    localState = await updateLocalState((current) => {
+      const cleanupResult = cleanupPendingWorkspaces(current, sessionState);
+      if (cleanupResult.removedWorkspaceIds.length === 0) {
+        return current;
+      }
+
+      removedWorkspaces = cleanupResult.removedWorkspaces;
+      return cleanupResult.localState;
+    });
+
+    for (const removedWorkspace of removedWorkspaces) {
       await logDebug({
         level: 'warn',
         scope: 'background',
@@ -45,7 +80,7 @@ export async function refreshPendingState() {
   }
 
   return {
-    localState: cleanupResult.localState,
-    sessionState: reconciliation.sessionState,
+    localState,
+    sessionState,
   };
 }

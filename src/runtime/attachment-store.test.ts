@@ -47,12 +47,16 @@ function succeed<T>(request: ReturnType<typeof createRequest<T>>, result: T) {
 
 function createFakeIndexedDb() {
   const data = new Map<string, Blob>();
+  let failNextOpen = false;
 
   const db = {
     objectStoreNames: {
       contains: () => true,
     },
     createObjectStore: vi.fn(),
+    close: vi.fn(),
+    onclose: null as (() => void) | null,
+    onversionchange: null as (() => void) | null,
     transaction() {
       const transaction = {
         oncomplete: null as (() => void) | null,
@@ -118,6 +122,12 @@ function createFakeIndexedDb() {
         onupgradeneeded: null as (() => void) | null,
       };
       queueMicrotask(() => {
+        if (failNextOpen) {
+          failNextOpen = false;
+          request.error = new Error('transient open failure') as unknown as null;
+          request.onerror?.();
+          return;
+        }
         request.result = db;
         request.onupgradeneeded?.();
         request.onsuccess?.();
@@ -128,7 +138,11 @@ function createFakeIndexedDb() {
 
   return {
     data,
+    db,
     factory,
+    failNextOpen() {
+      failNextOpen = true;
+    },
   };
 }
 
@@ -454,7 +468,7 @@ describe('attachment store', () => {
     expect(await store.getReservedAttachmentBytes()).toBe(0);
   });
 
-  it('clears only writing attachments for owner tab close and persistent storage reset', async () => {
+  it('clears unbound attachments on owner tab close while keeping workspace-bound attachments', async () => {
     const store = await import('./attachment-store');
 
     await store.createAttachment({
@@ -486,9 +500,10 @@ describe('attachment store', () => {
       ownerTabId: 10,
     });
 
-    expect(await store.sweepAttachmentsByOwnerTab(9)).toBe(1);
+    expect(await store.sweepAttachmentsByOwnerTab(9)).toBe(2);
     expect(await store.getAttachmentMetadata('a1')).not.toBeNull();
-    expect(await store.getAttachmentMetadata('a4')).not.toBeNull();
+    expect(await store.getAttachmentMetadata('a4')).toBeNull();
+    expect(indexedDb.data.has('a4')).toBe(false);
     expect(await store.getAttachmentMetadata('a3')).toBeNull();
     expect(await store.getAttachmentMetadata('a2')).not.toBeNull();
 
@@ -496,5 +511,155 @@ describe('attachment store', () => {
 
     expect(sessionStorage.state.has(STORAGE_KEYS.attachments)).toBe(false);
     expect(indexedDb.data.size).toBe(0);
+  });
+
+  it('recovers IndexedDB connection after open error, close, or versionchange', async () => {
+    const store = await import('./attachment-store');
+
+    indexedDb.failNextOpen();
+    await store.createAttachment({
+      submitId: 'submit-1',
+      ref: makeRef({ id: 'a1', size: 2 }),
+      ownerTabId: 9,
+    });
+    await store.appendAttachmentChunk({
+      submitId: 'submit-1',
+      attachmentId: 'a1',
+      offset: 0,
+      chunkBase64: bytesToBase64(new Uint8Array([1, 2])),
+    });
+
+    await expect(
+      store.finalizeAttachment({ submitId: 'submit-1', attachmentId: 'a1' }),
+    ).rejects.toThrow('transient open failure');
+
+    // Next call retries opening IndexedDB and succeeds.
+    await store.finalizeAttachment({ submitId: 'submit-1', attachmentId: 'a1' });
+    expect(indexedDb.factory.open).toHaveBeenCalledTimes(2);
+
+    // Simulate browser closing the IDB handle, then verify next read reopens it.
+    indexedDb.db.onclose?.();
+    const chunk = await store.readAttachmentChunk({
+      attachmentId: 'a1',
+      offset: 0,
+      maxBytes: 2,
+    });
+    expect(Array.from(base64ToBytes(chunk.chunkBase64))).toEqual([1, 2]);
+    expect(indexedDb.factory.open).toHaveBeenCalledTimes(3);
+
+    // Simulate versionchange closing DB and reopening on next call.
+    indexedDb.db.onversionchange?.();
+    expect(indexedDb.db.close).toHaveBeenCalledTimes(1);
+    await store.sweepOrphanAttachmentBlobs();
+    expect(indexedDb.factory.open).toHaveBeenCalledTimes(4);
+  });
+
+  it('does not corrupt in-memory chunk parts when append metadata persistence fails', async () => {
+    const store = await import('./attachment-store');
+    await store.createAttachment({
+      submitId: 'submit-1',
+      ref: makeRef({ id: 'a1', size: 4 }),
+      ownerTabId: 9,
+    });
+
+    const originalSet = sessionStorage.area.set;
+    sessionStorage.area.set = vi.fn().mockRejectedValueOnce(new Error('storage quota error'));
+
+    await expect(
+      store.appendAttachmentChunk({
+        submitId: 'submit-1',
+        attachmentId: 'a1',
+        offset: 0,
+        chunkBase64: bytesToBase64(new Uint8Array([1, 2])),
+      }),
+    ).rejects.toThrow('storage quota error');
+
+    // Restore storage and retry the same offset — final blob must contain exactly [1, 2, 3, 4].
+    sessionStorage.area.set = originalSet;
+    await store.appendAttachmentChunk({
+      submitId: 'submit-1',
+      attachmentId: 'a1',
+      offset: 0,
+      chunkBase64: bytesToBase64(new Uint8Array([1, 2])),
+    });
+    await store.appendAttachmentChunk({
+      submitId: 'submit-1',
+      attachmentId: 'a1',
+      offset: 2,
+      chunkBase64: bytesToBase64(new Uint8Array([3, 4])),
+    });
+    await store.finalizeAttachment({ submitId: 'submit-1', attachmentId: 'a1' });
+
+    const result = await store.readAttachmentChunk({
+      attachmentId: 'a1',
+      offset: 0,
+      maxBytes: 10,
+    });
+    expect(Array.from(base64ToBytes(result.chunkBase64))).toEqual([1, 2, 3, 4]);
+  });
+
+  it('cleans up truncated metadata immediately when finalize fails after a service worker restart', async () => {
+    const storeBeforeRestart = await import('./attachment-store');
+    await storeBeforeRestart.createAttachment({
+      submitId: 'submit-1',
+      ref: makeRef({ id: 'a1', size: 4 }),
+      ownerTabId: 9,
+    });
+    await storeBeforeRestart.appendAttachmentChunk({
+      submitId: 'submit-1',
+      attachmentId: 'a1',
+      offset: 0,
+      chunkBase64: bytesToBase64(new Uint8Array([1, 2, 3, 4])),
+    });
+
+    // Simulate SW restart: module resets, losing in-memory pendingBlobParts while session metadata survives.
+    vi.resetModules();
+    const storeAfterRestart = await import('./attachment-store');
+
+    await expect(
+      storeAfterRestart.finalizeAttachment({ submitId: 'submit-1', attachmentId: 'a1' }),
+    ).rejects.toThrow('Attachment is incomplete');
+
+    expect(await storeAfterRestart.getAttachmentMetadata('a1')).toBeNull();
+    expect(await storeAfterRestart.getReservedAttachmentBytes()).toBe(0);
+  });
+
+  it('startup sweep immediately removes restart-abandoned writing entries even before TTL', async () => {
+    const storeBeforeRestart = await import('./attachment-store');
+    await storeBeforeRestart.createAttachment({
+      submitId: 'submit-writing',
+      ref: makeRef({ id: 'abandoned-writing', size: 4 }),
+      ownerTabId: 9,
+      now: 1_000,
+    });
+    await storeBeforeRestart.createAttachment({
+      submitId: 'submit-ready',
+      ref: makeRef({ id: 'surviving-ready', size: 2 }),
+      ownerTabId: 9,
+      now: 1_000,
+    });
+    await storeBeforeRestart.appendAttachmentChunk({
+      submitId: 'submit-ready',
+      attachmentId: 'surviving-ready',
+      offset: 0,
+      chunkBase64: bytesToBase64(new Uint8Array([9, 8])),
+    });
+    await storeBeforeRestart.finalizeAttachment({
+      submitId: 'submit-ready',
+      attachmentId: 'surviving-ready',
+    });
+
+    // Simulate SW restart well before TTL expires.
+    vi.resetModules();
+    const storeAfterRestart = await import('./attachment-store');
+
+    await expect(storeAfterRestart.startupSweepAttachments(2_000)).resolves.toEqual({
+      expired: 0,
+      orphaned: 1,
+    });
+
+    expect(await storeAfterRestart.getAttachmentMetadata('abandoned-writing')).toBeNull();
+    expect(await storeAfterRestart.getAttachmentMetadata('surviving-ready')).not.toBeNull();
+    expect(await storeAfterRestart.getReservedAttachmentBytes()).toBe(2);
   });
 });
