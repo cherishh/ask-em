@@ -1,5 +1,9 @@
 # ask'em
 
+> [!WARNING]
+> **Deprecated** — ask'em v1 is no longer maintained.
+> Use [ask'em v2](https://github.com/cherishh/ask-em-v2) for the latest code, setup instructions, and issue reports.
+
 Type a prompt in one AI chat, send it to all of them.
 
 ask'em is a Chrome (MV3) extension that mirrors a prompt you submit in one AI chat
@@ -7,9 +11,7 @@ provider out to the other enabled providers in the same workspace. The provider 
 type in still sends natively; ask'em fans the **same prompt — text and attachments —**
 out to the targets by replaying it into each one's composer.
 
-## Supported providers
-
-Seven providers are supported today, with more on the way.
+## Providers supported in v1
 
 | Provider | Host |
 |----------|------|
